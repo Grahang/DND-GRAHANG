@@ -26,7 +26,9 @@ harus lolos. UI bahasa Indonesia.
       (Migrasi `202612300003_hide_hidden_npc_events.sql`: payload event hanya
       memuat NPC discovered, event lama dibersihkan. Perlu dijalankan di
       Supabase oleh user.)
-- [ ] 5. `propose_roguelite_wipe` harus cek keanggotaan room.
+- [x] 5. `propose_roguelite_wipe` harus cek keanggotaan room.
+      (Migrasi `202612300004_wipe_propose_membership.sql`: tolak yang bukan
+      member aktif room. Perlu dijalankan di Supabase oleh user.)
 - [ ] 6. Pemain yang dikeluarkan tidak bisa masuk lagi; batas pemain tetap
       berlaku. Termasuk tombol "Keluarkan" untuk host di UI.
 - [ ] 7. Klik ganda Clear floor tidak boleh melompati dua lantai.
