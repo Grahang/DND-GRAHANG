@@ -1,0 +1,60 @@
+{
+  "title": "Choose the D&D tabletop world",
+  "question": "Which first-screen composition should define the whole app?",
+  "options": [
+    {
+      "id": "assigned",
+      "kind": "assigned",
+      "label": "Parchment War Table",
+      "kicker": "THE ROLL",
+      "lineage": "D&D field table, campaign map, and ruled parchment",
+      "thesis": "The board remains the center. Paper, ink, and brass make the rules feel tactile.",
+      "palette": ["#17130f", "#2b251d", "#c1a45e", "#e8dcc0"],
+      "materials": ["parchment", "ink", "brass"],
+      "viewport": "Map 860 px wide, player/DM rail 508 px, compact top and bottom actions.",
+      "risk": "The warm palette can reduce contrast if the map and log use too much brown.",
+      "html": ".impeccable/mocks/decision/assigned.html",
+      "htmlFrame": "1440x900"
+    },
+    {
+      "id": "model-pick",
+      "kind": "pick",
+      "label": "Cathedral Dungeon Engine",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "Dark stone sanctuaries, candlelight, and illuminated manuscript",
+      "thesis": "A cinematic dark board. The AI-DM speaks like a voice from the room.",
+      "palette": ["#0d1118", "#17140f", "#c9a86b", "#efe6d3"],
+      "materials": ["blackened stone", "candlelight", "gold leaf"],
+      "viewport": "Party rail, dominant map, AI-DM column, and a suspended dice result.",
+      "risk": "Low-light surfaces need careful text and icon contrast.",
+      "html": ".impeccable/mocks/decision/pick.html",
+      "htmlFrame": "1440x900"
+    },
+    {
+      "id": "grounded",
+      "kind": "grounded",
+      "label": "Explorer's Field Atlas",
+      "lineage": "Surveyor ledgers, expedition maps, and field notebooks",
+      "thesis": "A practical campaign atlas: party ledger, map, and round log stay equally legible.",
+      "palette": ["#23312e", "#9eaa91", "#d1c39f", "#e5dec9"],
+      "materials": ["field cloth", "map stock", "green ink"],
+      "viewport": "Left party ledger, center 12x8 board, right round log and dice tray.",
+      "risk": "The catalog can feel less theatrical than an AI-DM fantasy interface.",
+      "html": ".impeccable/mocks/decision/grounded.html",
+      "htmlFrame": "1440x900"
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "buildPath": { "value": "code", "toggle": false },
+  "canon": true,
+  "canonCard": {
+    "kind": "canon",
+    "label": "Category standard",
+    "thesis": "A neutral dark VTT shell with standard cards, board, and right rail.",
+    "palette": ["#101827", "#1e293b", "#22c55e", "#f8fafc"],
+    "materials": ["dark panel", "standard grid"],
+    "viewport": "Standard map-first dashboard with no distinctive campaign world.",
+    "risk": "Clear and fast, but generic."
+  },
+  "steer": true
+}

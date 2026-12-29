@@ -1,5 +1,20 @@
 import { useEffect, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import './App.css'
+import {
+  ScrollText,
+  Dices,
+  Map as MapIcon,
+  Pause,
+  Play,
+  Square,
+  LogOut,
+  Plus,
+  Minus,
+  Sparkles,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react'
 
 import { supabase, supabaseConfigured, supabasePublishableKey } from './lib/supabase'
 
@@ -100,11 +115,55 @@ type RunFloorState = {
   state: Record<string, unknown>
 }
 
+type AiDmRoomState = {
+  paused: boolean
+  turn_status: 'idle' | 'active' | 'cancelling' | 'cancelled'
+  active_request_id: string | null
+}
+
+type RoomNpc = {
+  id: string
+  name: string
+  npc_type: string
+  ac: number
+  hp: number
+  max_hp: number
+  discovered: boolean
+  revealed: boolean
+  x: number
+  y: number
+  disposition: 'friendly' | 'neutral' | 'hostile'
+  notes: string
+}
+
+const defaultAiDmState: AiDmRoomState = {
+  paused: false,
+  turn_status: 'idle',
+  active_request_id: null,
+}
+
+function aiErrorMessage(code: unknown, fallback: unknown) {
+  switch (code) {
+    case 'ai_paused':
+      return 'AI-DM sedang dijeda oleh host.'
+    case 'ai_turn_active':
+      return 'AI-DM sedang menjalankan giliran lain.'
+    case 'ai_cancelled':
+      return 'Giliran AI-DM dibatalkan.'
+    case 'ai_timeout':
+      return 'AI-DM tidak merespons tepat waktu. Coba lagi.'
+    case 'ai_turn_error':
+      return 'AI-DM belum bisa dijalankan. Coba lagi.'
+    default:
+      return String(fallback || 'AI-DM gagal menjalankan giliran.')
+  }
+}
+
 function App() {
   const [displayName, setDisplayName] = useState('')
   const [userId, setUserId] = useState<string | null>(null)
   const [authMessage, setAuthMessage] = useState('')
-  const [campaignName, setCampaignName] = useState('Campaign Grahang')
+  const [campaignName, setCampaignName] = useState('Campaign AscendHQ')
   const [roomName, setRoomName] = useState('Gudang Pelabuhan')
   const [roomCode, setRoomCode] = useState('')
   const [roomResult, setRoomResult] = useState<RoomResult | null>(null)
@@ -128,10 +187,15 @@ function App() {
   const [diceQueue, setDiceQueue] = useState<string[]>([])
   const [diceMode, setDiceMode] = useState<'normal' | 'advantage' | 'disadvantage'>('normal')
   const [diceModifier, setDiceModifier] = useState(0)
+  const [diceAnimating, setDiceAnimating] = useState(false)
+  const [diceResult, setDiceResult] = useState('')
+  const [mobilePanel, setMobilePanel] = useState<'map' | 'party' | 'dice' | 'log'>('map')
   const [roundEvents, setRoundEvents] = useState<CampaignEvent[]>([])
   const [aiAction, setAiAction] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiMessage, setAiMessage] = useState('')
+  const [aiDmState, setAiDmState] = useState<AiDmRoomState>(defaultAiDmState)
+  const [npcs, setNpcs] = useState<RoomNpc[]>([])
   const [snapshots, setSnapshots] = useState<CampaignSnapshot[]>([])
   const [activeRun, setActiveRun] = useState<CampaignRun | null>(null)
   const [metaCurrency, setMetaCurrency] = useState({ balance: 0, lifetime_earned: 0 })
@@ -140,6 +204,7 @@ function App() {
   const [hubUpgrades, setHubUpgrades] = useState<HubUpgrade[]>([])
   const [purchasedHubUpgrades, setPurchasedHubUpgrades] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'reconnecting' | 'offline'>('connected')
 
   useEffect(() => {
     if (!supabase) return
@@ -180,6 +245,7 @@ function App() {
     setRoomResult(null)
     setRoomRecord(null)
     setRoomMembers([])
+    setNpcs([])
   }
 
   async function createRoom(event: FormEvent) {
@@ -315,6 +381,27 @@ function App() {
       if (!error) setSnapshots((data ?? []) as CampaignSnapshot[])
     }
 
+    async function loadAiDmState() {
+      if (!supabase) return
+      const { data, error } = await supabase
+        .from('ai_dm_room_state')
+        .select('paused,turn_status,active_request_id')
+        .eq('room_id', roomId)
+        .maybeSingle()
+      if (!error) setAiDmState((data ?? defaultAiDmState) as AiDmRoomState)
+    }
+
+    async function loadNpcs() {
+      if (!supabase) return
+      const { data, error } = await supabase
+        .from('room_npcs')
+        .select('id,name,npc_type,ac,hp,max_hp,discovered,revealed,x,y,disposition,notes')
+        .eq('room_id', roomId)
+        .order('created_at', { ascending: true })
+
+      if (!error) setNpcs((data ?? []) as RoomNpc[])
+    }
+
     async function loadRoguelite() {
       if (!supabase) return
 
@@ -387,6 +474,8 @@ function App() {
     void loadEvents()
     void loadSnapshots()
     void loadRoguelite()
+    void loadAiDmState()
+    void loadNpcs()
 
     channel = supabase
       .channel(`room-${roomId}`)
@@ -440,9 +529,62 @@ function App() {
         { event: '*', schema: 'public', table: 'party_hub_upgrades' },
         () => void loadRoguelite(),
       )
-      .subscribe()
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'ai_dm_room_state', filter: `room_id=eq.${roomId}` },
+        () => void loadAiDmState(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'room_npcs', filter: `room_id=eq.${roomId}` },
+        () => void loadNpcs(),
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setConnectionStatus('connected')
+          void loadRoom()
+          void loadMembers()
+          void loadCharacters()
+          void loadEvents()
+          void loadSnapshots()
+          void loadRoguelite()
+          void loadAiDmState()
+          void loadNpcs()
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          setConnectionStatus('reconnecting')
+        }
+      })
+
+    const rehydrate = () => {
+      if (!navigator.onLine) {
+        setConnectionStatus('offline')
+        return
+      }
+      setConnectionStatus('reconnecting')
+      void loadRoom()
+      void loadMembers()
+      void loadCharacters()
+      void loadEvents()
+      void loadSnapshots()
+      void loadRoguelite()
+      void loadAiDmState()
+      void loadNpcs()
+    }
+    const handleOffline = () => setConnectionStatus('offline')
+    const handleOnline = () => rehydrate()
+    const handleVisibility = () => {
+      if (!document.hidden) rehydrate()
+    }
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('focus', rehydrate)
+    document.addEventListener('visibilitychange', handleVisibility)
 
     return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('focus', rehydrate)
+      document.removeEventListener('visibilitychange', handleVisibility)
       if (channel) void supabase?.removeChannel(channel)
     }
   }, [roomResult])
@@ -458,7 +600,10 @@ function App() {
       p_x: x,
       p_y: y,
     })
-    if (error) setAuthMessage(error.message)
+    if (error) {
+      setAuthMessage(error.message)
+      setDiceAnimating(false)
+    }
   }
 
   function openSheet(member: RoomMember) {
@@ -518,21 +663,34 @@ function App() {
   async function rollDice() {
     if (!supabase || !roomResult || diceQueue.length === 0) return
     setBusy(true)
+    setDiceAnimating(true)
+    setDiceResult(diceQueue.join(' · '))
     const exactlyOneD20 = diceQueue.length === 1 && diceQueue[0] === 'd20'
-    const { data, error } = await supabase.rpc('roll_room_dice', {
-      p_room_id: roomResult.room_id,
-      p_dice: diceQueue,
-      p_modifier: diceModifier,
-      p_mode: exactlyOneD20 ? diceMode : 'normal',
-    })
-    if (error) setAuthMessage(error.message)
-    else {
-      setDiceQueue([])
-      setDiceModifier(0)
-      setDiceMode('normal')
-      setAuthMessage(`Total lemparan: ${String(data)}`)
+    await new Promise((resolve) => window.setTimeout(resolve, 950))
+    try {
+      const { data, error } = await supabase.rpc('roll_room_dice', {
+        p_room_id: roomResult.room_id,
+        p_dice: diceQueue,
+        p_modifier: diceModifier,
+        p_mode: exactlyOneD20 ? diceMode : 'normal',
+      })
+      if (error) {
+        setAuthMessage(error.message)
+        setDiceAnimating(false)
+      } else {
+        setDiceResult(String(data))
+        setDiceQueue([])
+        setDiceModifier(0)
+        setDiceMode('normal')
+        setAuthMessage(`Total lemparan: ${String(data)}`)
+        window.setTimeout(() => setDiceAnimating(false), 850)
+      }
+    } catch {
+      setAuthMessage('Lemparan dadu gagal. Coba lagi.')
+      setDiceAnimating(false)
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
   }
 
   async function changeHp(characterOwnerId: string, amount: number) {
@@ -563,23 +721,64 @@ function App() {
       return
     }
 
+    const requestId = typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`
     const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-    const response = await fetch(`${supabaseUrl}/functions/v1/ai-dm-turn`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: supabasePublishableKey,
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ room_id: roomResult.room_id, action }),
-    })
-    const data = await response.json().catch(() => ({ error: 'Respons AI-DM tidak valid.' }))
-    if (!response.ok) setAiMessage(String(data.error || 'AI-DM gagal menjalankan giliran.'))
-    else {
-      setAiMessage(String(data.narration || 'AI-DM selesai menjalankan giliran.'))
-      setAiAction('')
+    try {
+      const response = await fetch(`${supabaseUrl}/functions/v1/ai-dm-turn`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: supabasePublishableKey,
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ room_id: roomResult.room_id, action, request_id: requestId }),
+      })
+      const data = await response.json().catch(() => ({ error: 'Respons AI-DM tidak valid.' }))
+      if (!response.ok) setAiMessage(aiErrorMessage(data.code, data.error))
+      else {
+        setAiMessage(String(data.narration || 'AI-DM selesai menjalankan giliran.'))
+        setAiAction('')
+      }
+    } catch {
+      setAiMessage('AI-DM tidak dapat dihubungi. Coba lagi.')
+    } finally {
+      setAiBusy(false)
     }
-    setAiBusy(false)
+  }
+
+  async function toggleAiPause() {
+    if (!supabase || !roomResult || roomRecord?.owner_id !== userId) return
+    setBusy(true)
+    const { error } = await supabase.rpc('set_ai_dm_paused', {
+      p_room_id: roomResult.room_id,
+      p_paused: !aiDmState.paused,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function cancelAiTurn() {
+    if (!supabase || !roomResult || roomRecord?.owner_id !== userId) return
+    setBusy(true)
+    const { error } = await supabase.rpc('cancel_ai_dm_turn', {
+      p_room_id: roomResult.room_id,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function toggleNpcReveal(npc: RoomNpc) {
+    if (!supabase || roomRecord?.owner_id !== userId) return
+    const visible = npc.revealed || npc.discovered
+    setBusy(true)
+    const { error } = await supabase.rpc('set_npc_reveal', {
+      p_npc_id: npc.id,
+      p_revealed: !visible,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
   }
 
   async function createCheckpoint(kind: 'manual' | 'round' | 'encounter') {
@@ -670,18 +869,34 @@ function App() {
     setBusy(false)
   }
 
+  const isHost = roomRecord?.owner_id === userId
+  const aiTurnActive = aiDmState.turn_status === 'active' || aiDmState.turn_status === 'cancelling'
+  const aiBlocked = aiDmState.paused || aiTurnActive
+  const aiStatusText = aiDmState.paused
+    ? 'AI-DM dijeda oleh host.'
+    : aiDmState.turn_status === 'cancelling'
+      ? 'Menunggu giliran AI-DM berhenti...'
+      : aiDmState.turn_status === 'active'
+        ? 'AI-DM sedang menjalankan giliran...'
+        : aiDmState.turn_status === 'cancelled'
+          ? 'Giliran AI-DM terakhir dibatalkan.'
+          : 'AI-DM siap.'
+
   return (
     <main className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">G</span>
+          <span className="brand-mark" aria-hidden="true">A</span>
           <div>
-            <strong>Grahang</strong>
+            <strong>AscendHQ</strong>
             <span>Campaign Room</span>
           </div>
         </div>
         {userId ? (
-          <button className="secondary-button" type="button" onClick={signOut}>Keluar</button>
+          <button className="icon-label-button" type="button" onClick={signOut}>
+            <LogOut size={17} aria-hidden="true" />
+            <span>Keluar</span>
+          </button>
         ) : null}
       </header>
 
@@ -711,21 +926,31 @@ function App() {
                   required
                 />
               </label>
-              <button className="primary-button" type="submit" disabled={busy}>Masuk ke Grahang</button>
+              <button className="primary-button" type="submit" disabled={busy}>Masuk ke AscendHQ</button>
             </form>
             {authMessage ? <p className="form-message" role="status">{authMessage}</p> : null}
           </div>
         </section>
       ) : (
-        <section className="campaign-grid" aria-label="Ruangan campaign">
+        <section className={`campaign-grid mobile-panel-${mobilePanel}${roomResult ? '' : ' no-room'}`} aria-label="Ruangan campaign">
           <article className="map-panel">
+            {roomResult ? (
+              <>
             <div className="panel-heading">
               <div>
                 <span className="eyebrow">Campaign aktif</span>
-                <h1>{roomResult ? roomName : 'Gudang Pelabuhan'}</h1>
+                <h1><MapIcon size={20} aria-hidden="true" /> {roomName}</h1>
               </div>
               <span className="status">
-                <i /> {roomResult ? `${roomMembers.length} player${roomMembers.length === 1 ? '' : 's'} joined` : 'AI-DM standby'}
+                {connectionStatus === 'connected'
+                  ? <Wifi size={14} aria-hidden="true" />
+                  : <WifiOff size={14} aria-hidden="true" />}
+                <i className={connectionStatus} />
+                {connectionStatus === 'offline'
+                  ? 'Offline'
+                  : connectionStatus === 'reconnecting'
+                    ? 'Reconnect'
+                    : `${roomMembers.length} player${roomMembers.length === 1 ? '' : 's'} joined`}
               </span>
             </div>
 
@@ -762,7 +987,25 @@ function App() {
                   </button>
                 )
               })}
-              <button className="token npc" type="button" aria-label="Penjaga tersembunyi">N</button>
+              {npcs.map((npc) => {
+                const visible = npc.revealed || npc.discovered
+                return (
+                  <button
+                    className={`token npc${visible ? '' : ' hidden'}`}
+                    type="button"
+                    key={npc.id}
+                    aria-label={visible ? npc.name : `${npc.name} (tersembunyi)`}
+                    title={visible ? `${npc.name} · AC ${npc.ac} · HP ${npc.hp}/${npc.max_hp}` : `${npc.name} · tersembunyi`}
+                    style={{
+                      left: `${((npc.x + 0.5) / 12) * 100}%`,
+                      top: `${((npc.y + 0.5) / 8) * 100}%`,
+                    }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {npc.name.trim().slice(0, 1).toUpperCase() || 'N'}
+                  </button>
+                )
+              })}
             </div>
 
             <div className="player-strip" aria-label="Player aktif">
@@ -798,23 +1041,85 @@ function App() {
                     </span>
                     {member.user_id === userId && stats ? (
                       <span className="card-hp-controls">
-                        <button type="button" disabled={busy} onClick={(event) => { event.stopPropagation(); void changeHp(member.user_id, -1) }}>- HP</button>
-                        <button type="button" disabled={busy} onClick={(event) => { event.stopPropagation(); void changeHp(member.user_id, 1) }}>+ HP</button>
+                        <button type="button" disabled={busy} aria-label="Kurangi HP" onClick={(event) => { event.stopPropagation(); void changeHp(member.user_id, -1) }}><Minus size={15} aria-hidden="true" /></button>
+                        <button type="button" disabled={busy} aria-label="Tambah HP" onClick={(event) => { event.stopPropagation(); void changeHp(member.user_id, 1) }}><Plus size={15} aria-hidden="true" /></button>
                       </span>
                     ) : null}
                   </div>
                 )
               })}
             </div>
+              </>
+            ) : (
+              <section className="lobby-hero" aria-labelledby="lobby-title">
+                <div className="lobby-hero-copy">
+                  <h1 id="lobby-title">Petualangan dimulai di sini.</h1>
+                  <p>
+                    Rakit party dan jelajahi dungeon bersama AI-DM. Buat campaign baru atau gabung
+                    menggunakan room code.
+                  </p>
+                </div>
+                <div className="lobby-hero-art" aria-hidden="true">
+                  <div className="lobby-hero-seal">
+                    <Dices size={72} strokeWidth={1.2} />
+                  </div>
+                </div>
+                <div className="lobby-hero-actions">
+                  <a className="lobby-cta primary" href="#create-room-form">
+                    <Plus size={17} aria-hidden="true" />
+                    Buat campaign
+                  </a>
+                  <a className="lobby-cta" href="#join-room-form">
+                    <Users size={17} aria-hidden="true" />
+                    Gabung room
+                  </a>
+                </div>
+              </section>
+            )}
           </article>
 
           <aside className="command-panel" aria-label="Panel AI-DM">
             <div className="round-heading">
               <div>
                 <span className="eyebrow">Round 1</span>
-                <h2>{roomResult ? 'Room siap' : 'Buat atau gabung room'}</h2>
+                <h2>{roomResult ? 'Meja aktif' : 'Buat atau gabung room'}</h2>
+                {roomResult ? (
+                  <span
+                    className={`ai-status ai-status-${aiDmState.paused ? 'paused' : aiDmState.turn_status}`}
+                    role="status"
+                  >
+                    {aiStatusText}
+                  </span>
+                ) : null}
               </div>
-              <button className="icon-button" type="button" aria-label="Pause AI-DM">II</button>
+              {roomResult ? (
+                <div className="ai-dm-controls">
+                  <button
+                    className="icon-button"
+                    type="button"
+                    aria-label={aiDmState.paused ? 'Lanjutkan AI-DM' : 'Jeda AI-DM'}
+                    title={isHost ? (aiDmState.paused ? 'Lanjutkan AI-DM' : 'Jeda AI-DM') : 'Hanya host yang bisa menjeda AI-DM'}
+                    disabled={!isHost || busy}
+                    onClick={() => void toggleAiPause()}
+                  >
+                    {aiDmState.paused ? <Play size={17} aria-hidden="true" /> : <Pause size={17} aria-hidden="true" />}
+                  </button>
+                  <button
+                    className="icon-button"
+                    type="button"
+                    aria-label="Batalkan giliran AI-DM"
+                    title={isHost ? 'Batalkan giliran AI-DM' : 'Hanya host yang bisa membatalkan giliran AI-DM'}
+                    disabled={!isHost || busy || !aiTurnActive}
+                    onClick={() => void cancelAiTurn()}
+                  >
+                    <Square size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                <button className="icon-button" type="button" aria-label="Pause AI-DM" disabled>
+                  <Pause size={17} aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             {roomResult ? (
@@ -909,9 +1214,9 @@ function App() {
             ) : null}
 
             {roomResult ? (
-              <section className="dice-panel" aria-labelledby="dice-title">
+              <section className="dice-panel" data-mobile-section="dice" aria-labelledby="dice-title">
                 <div className="dice-heading">
-                  <h3 id="dice-title">Dice tray</h3>
+                  <h3 id="dice-title"><Dices size={17} aria-hidden="true" /> Dice tray</h3>
                   <span>{diceQueue.length}/12</span>
                 </div>
                 <div className="dice-grid">
@@ -947,8 +1252,8 @@ function App() {
             ) : null}
 
             {roomResult ? (
-              <form className="room-panel ai-action-panel" onSubmit={runAiDmTurn}>
-                <h3>Aksi ke AI-DM</h3>
+              <form className="room-panel ai-action-panel" data-mobile-section="action" onSubmit={runAiDmTurn}>
+                <h3><Sparkles size={16} aria-hidden="true" /> Aksi ke AI-DM</h3>
                 <label>
                   Deskripsi aksi
                   <textarea
@@ -958,8 +1263,14 @@ function App() {
                     required
                   />
                 </label>
-                <button className="primary-button" type="submit" disabled={aiBusy || !aiAction.trim()}>
-                  {aiBusy ? 'AI-DM sedang berjalan...' : 'Resolve action'}
+                <button className="primary-button" type="submit" disabled={aiBusy || aiBlocked || !aiAction.trim()}>
+                  {aiBusy
+                    ? 'AI-DM sedang berjalan...'
+                    : aiDmState.paused
+                      ? 'AI-DM dijeda'
+                      : aiTurnActive
+                        ? 'Menunggu giliran AI-DM...'
+                        : 'Resolve action'}
                 </button>
                 {aiMessage ? <p className="ai-message" role="status">{aiMessage}</p> : null}
               </form>
@@ -994,14 +1305,14 @@ function App() {
               </section>
             ) : null}
 
-            <form className="room-panel" onSubmit={createRoom}>
+            <form className="room-panel" id="create-room-form" tabIndex={-1} onSubmit={createRoom}>
               <h3>Campaign baru</h3>
               <label>Nama campaign<input value={campaignName} onChange={(event) => setCampaignName(event.target.value)} required /></label>
               <label>Nama room<input value={roomName} onChange={(event) => setRoomName(event.target.value)} required /></label>
               <button className="primary-button" type="submit" disabled={busy}>Buat room</button>
             </form>
 
-            <form className="room-panel" onSubmit={joinRoom}>
+            <form className="room-panel" id="join-room-form" tabIndex={-1} onSubmit={joinRoom}>
               <h3>Gabung room</h3>
               <label>Room code<input value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase())} maxLength={8} required /></label>
               <button className="secondary-button" type="submit" disabled={busy}>Gabung</button>
@@ -1016,7 +1327,49 @@ function App() {
             ) : null}
 
             {roomResult ? (
-              <section className="log-panel" aria-live="polite">
+              <section className="room-panel npc-panel" data-mobile-section="npc" aria-labelledby="npc-title">
+                <div className="roguelite-heading">
+                  <div>
+                    <span className="eyebrow">NPC roster</span>
+                    <h3 id="npc-title">NPC di lantai ini</h3>
+                  </div>
+                  <strong>{npcs.length} NPC</strong>
+                </div>
+                {npcs.length === 0 ? (
+                  <p>Belum ada NPC yang muncul.</p>
+                ) : (
+                  <div className="npc-list">
+                    {npcs.map((npc) => {
+                      const visible = npc.revealed || npc.discovered
+                      return (
+                        <div className="npc-row" key={npc.id}>
+                          <strong>{npc.name}</strong>
+                          <span>
+                            {npc.npc_type} · AC {npc.ac} · HP {npc.hp}/{npc.max_hp} · {npc.disposition}
+                          </span>
+                          <span>
+                            {visible ? 'Terlihat party' : 'Tersembunyi'}
+                            {npc.notes ? ` · ${npc.notes}` : ''}
+                          </span>
+                          {roomRecord?.owner_id === userId ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void toggleNpcReveal(npc)}
+                            >
+                              {visible ? 'Sembunyikan NPC' : 'Tampilkan NPC'}
+                            </button>
+                          ) : null}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : null}
+
+            {roomResult ? (
+              <section className="log-panel" data-mobile-section="log" aria-live="polite">
                 <h3>Round log</h3>
                 {roundEvents.length === 0 ? (
                   <p>Belum ada lemparan atau aksi.</p>
@@ -1035,6 +1388,35 @@ function App() {
           </aside>
         </section>
       )}
+      {userId ? (
+        <nav className="mobile-nav" aria-label="Navigasi mobile">
+          <button type="button" className={mobilePanel === 'map' ? 'active' : ''} onClick={() => setMobilePanel('map')}>
+            <MapIcon size={18} aria-hidden="true" />
+            <span>Peta</span>
+          </button>
+          <button type="button" className={mobilePanel === 'party' ? 'active' : ''} onClick={() => setMobilePanel('party')}>
+            <Users size={18} aria-hidden="true" />
+            <span>Party</span>
+          </button>
+          <button type="button" className={mobilePanel === 'dice' ? 'active' : ''} onClick={() => setMobilePanel('dice')}>
+            <Dices size={18} aria-hidden="true" />
+            <span>Dadu</span>
+          </button>
+          <button type="button" className={mobilePanel === 'log' ? 'active' : ''} onClick={() => setMobilePanel('log')}>
+            <ScrollText size={18} aria-hidden="true" />
+            <span>Log</span>
+          </button>
+        </nav>
+      ) : null}
+      {diceAnimating ? (
+        <div className="dice-stage" role="status" aria-live="polite" aria-label={`Hasil lemparan ${diceResult}`}>
+          <div className="dice-shadow" />
+          <div className="poly-die" key={diceResult}>
+            <span>{diceResult}</span>
+          </div>
+          <small>Rerolling the threads of fate</small>
+        </div>
+      ) : null}
       {sheetOpen ? (
         <div className="sheet-backdrop" role="presentation" onMouseDown={() => setSheetOpen(false)}>
           <section
