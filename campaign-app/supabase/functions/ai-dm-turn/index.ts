@@ -48,6 +48,8 @@ class HttpError extends Error {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+const MAX_ACTION_LENGTH = 500
+
 async function requestGemini(
   apiKey: string,
   systemPrompt: string,
@@ -200,6 +202,9 @@ Deno.serve(async (request) => {
     const playerAction = String(body.action || "").trim()
     if (!roomId) throw new Error("room_id is required")
     if (!playerAction) throw new Error("Player action is required")
+    if (playerAction.length > MAX_ACTION_LENGTH) {
+      throw new HttpError(400, "action_too_long", "AI-DM action is too long (max 500 characters)")
+    }
     requestId = UUID_PATTERN.test(String(body.request_id || ""))
       ? String(body.request_id)
       : crypto.randomUUID()
@@ -224,6 +229,9 @@ Deno.serve(async (request) => {
       }
       if (message.includes("already active")) {
         throw new HttpError(409, "ai_turn_active", message)
+      }
+      if (message.includes("rate limit")) {
+        throw new HttpError(429, "ai_rate_limited", message)
       }
       throw new HttpError(400, "ai_turn_error", message)
     }

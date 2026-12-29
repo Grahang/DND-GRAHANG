@@ -21,7 +21,13 @@ harus lolos. UI bahasa Indonesia.
       khusus `service_role`, menerima `p_actor_id`, cek member aktif room dan
       guard turn. Edge function meneruskan user id dari JWT. Perlu dijalankan
       di Supabase dan Edge Function di-deploy oleh user.)
-- [ ] 3. Rate limit AI dan batas panjang `action`.
+- [x] 3. Rate limit AI dan batas panjang `action`.
+      (Migrasi `202612300007_ai_dm_rate_limit.sql`: rate limit di
+      `begin_ai_dm_turn` (5 per user dan 12 per room per 60 detik),
+      berlaku untuk Gemini dan OpenRouter. Edge function menolak `action`
+      lebih dari 500 karakter dan memetakan error rate limit ke
+      `ai_rate_limited`; UI memberi pesan jelas. Perlu dijalankan di
+      Supabase dan Edge Function di-deploy oleh user.)
 - [x] 4. Nama NPC tersembunyi tidak boleh masuk `campaign_events`.
       (Migrasi `202612300003_hide_hidden_npc_events.sql`: payload event hanya
       memuat NPC discovered, event lama dibersihkan. Perlu dijalankan di

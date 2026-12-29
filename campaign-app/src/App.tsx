@@ -152,6 +152,10 @@ function aiErrorMessage(code: unknown, fallback: unknown) {
       return 'Giliran AI-DM dibatalkan.'
     case 'ai_timeout':
       return 'AI-DM tidak merespons tepat waktu. Coba lagi.'
+    case 'ai_rate_limited':
+      return 'Terlalu banyak permintaan AI-DM. Tunggu sebentar lalu coba lagi.'
+    case 'action_too_long':
+      return 'Aksi terlalu panjang. Maksimal 500 karakter.'
     case 'ai_turn_error':
       return 'AI-DM belum bisa dijalankan. Coba lagi.'
     default:
@@ -745,6 +749,10 @@ function App() {
     if (!supabase || !roomResult) return
     const action = aiAction.trim()
     if (!action) return
+    if (action.length > 500) {
+      setAiMessage('Aksi terlalu panjang. Maksimal 500 karakter.')
+      return
+    }
 
     setAiBusy(true)
     setAiMessage('')
@@ -1296,6 +1304,7 @@ function App() {
                     value={aiAction}
                     onChange={(event) => setAiAction(event.target.value)}
                     placeholder="Aku mendekati pintu dan menyelidiki jejak..."
+                    maxLength={500}
                     required
                   />
                 </label>
