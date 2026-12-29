@@ -22,7 +22,10 @@ harus lolos. UI bahasa Indonesia.
       guard turn. Edge function meneruskan user id dari JWT. Perlu dijalankan
       di Supabase dan Edge Function di-deploy oleh user.)
 - [ ] 3. Rate limit AI dan batas panjang `action`.
-- [ ] 4. Nama NPC tersembunyi tidak boleh masuk `campaign_events`.
+- [x] 4. Nama NPC tersembunyi tidak boleh masuk `campaign_events`.
+      (Migrasi `202612300003_hide_hidden_npc_events.sql`: payload event hanya
+      memuat NPC discovered, event lama dibersihkan. Perlu dijalankan di
+      Supabase oleh user.)
 - [ ] 5. `propose_roguelite_wipe` harus cek keanggotaan room.
 - [ ] 6. Pemain yang dikeluarkan tidak bisa masuk lagi; batas pemain tetap
       berlaku. Termasuk tombol "Keluarkan" untuk host di UI.
