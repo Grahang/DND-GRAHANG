@@ -53,7 +53,10 @@ harus lolos. UI bahasa Indonesia.
 - [x] 9. Cancel giliran AI tidak meninggalkan NPC, dadu, atau lantai
       setengah jadi.
       (Selesai lewat desain item 2; aksi + event + tutup turn satu transaksi.)
-- [ ] 10. Refresh tidak mengeluarkan pemain dari room.
+- [x] 10. Refresh tidak mengeluarkan pemain dari room.
+      (Room aktif disimpan di localStorage; saat refresh dicek dulu bahwa
+      user masih member aktif (`room_members.left_at is null`). Data tersimpan
+      dihapus saat keluar atau dikeluarkan. Perlu deploy frontend.)
 
 ## Tahap 2: Combat
 

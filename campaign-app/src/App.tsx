@@ -23,6 +23,37 @@ type RoomResult = {
   room_code: string
 }
 
+const ACTIVE_ROOM_STORAGE_KEY = 'grahang.activeRoom'
+
+function readStoredRoom(): RoomResult | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_ROOM_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<RoomResult> | null
+    if (!parsed || typeof parsed.room_id !== 'string' || !parsed.room_id) return null
+    if (typeof parsed.room_code !== 'string') return null
+    return { room_id: parsed.room_id, room_code: parsed.room_code }
+  } catch {
+    return null
+  }
+}
+
+function saveStoredRoom(room: RoomResult) {
+  try {
+    window.localStorage.setItem(ACTIVE_ROOM_STORAGE_KEY, JSON.stringify(room))
+  } catch {
+    // Storage can be full or blocked; the room still works without it.
+  }
+}
+
+function clearStoredRoom() {
+  try {
+    window.localStorage.removeItem(ACTIVE_ROOM_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 type RoomState = {
   tokens?: Record<string, { x: number; y: number }>
   [key: string]: unknown
@@ -224,6 +255,38 @@ function App() {
     return () => data.subscription.unsubscribe()
   }, [])
 
+  useEffect(() => {
+    if (!supabase || !userId || roomResult) return
+    const currentUserId = userId
+    const stored = readStoredRoom()
+    if (!stored) return
+    const storedRoom = stored
+    let cancelled = false
+
+    async function restoreRoom() {
+      if (!supabase) return
+      const { data: activeMember, error } = await supabase
+        .from('room_members')
+        .select('room_id')
+        .eq('room_id', storedRoom.room_id)
+        .eq('user_id', currentUserId)
+        .is('left_at', null)
+        .maybeSingle()
+      if (cancelled) return
+      if (error) return
+      if (!activeMember) {
+        clearStoredRoom()
+        return
+      }
+      setRoomResult(storedRoom)
+    }
+
+    void restoreRoom()
+    return () => {
+      cancelled = true
+    }
+  }, [userId, roomResult])
+
   async function enterGuest(event: FormEvent) {
     event.preventDefault()
     if (!supabase) return
@@ -245,6 +308,7 @@ function App() {
 
   async function signOut() {
     if (!supabase) return
+    clearStoredRoom()
     await supabase.auth.signOut()
     setRoomResult(null)
     setRoomRecord(null)
@@ -268,8 +332,9 @@ function App() {
       return
     }
 
-    const result = Array.isArray(data) ? data[0] : data
-    setRoomResult(result as RoomResult)
+    const result = (Array.isArray(data) ? data[0] : data) as RoomResult
+    setRoomResult(result)
+    saveStoredRoom(result)
     setBusy(false)
   }
 
@@ -288,11 +353,14 @@ function App() {
       return
     }
 
-    setRoomResult({ room_id: String(data), room_code: roomCode.trim().toUpperCase() })
+    const joinedRoom = { room_id: String(data), room_code: roomCode.trim().toUpperCase() }
+    setRoomResult(joinedRoom)
+    saveStoredRoom(joinedRoom)
     setBusy(false)
   }
 
   function returnToLobby(message: string) {
+    clearStoredRoom()
     setRoomResult(null)
     setRoomRecord(null)
     setRoomMembers([])
