@@ -29,8 +29,13 @@ harus lolos. UI bahasa Indonesia.
 - [x] 5. `propose_roguelite_wipe` harus cek keanggotaan room.
       (Migrasi `202612300004_wipe_propose_membership.sql`: tolak yang bukan
       member aktif room. Perlu dijalankan di Supabase oleh user.)
-- [ ] 6. Pemain yang dikeluarkan tidak bisa masuk lagi; batas pemain tetap
+- [x] 6. Pemain yang dikeluarkan tidak bisa masuk lagi; batas pemain tetap
       berlaku. Termasuk tombol "Keluarkan" untuk host di UI.
+      (Migrasi `202612300006_remove_room_member.sql`: kolom `removed_at`, RPC
+      `remove_room_member`, join menolak yang dikeluarkan, cek kapasitas 7
+      dihitung dari member aktif. UI: tombol "Keluarkan" dengan konfirmasi
+      untuk host; pemain yang dikeluarkan kembali ke lobi. Perlu dijalankan
+      di Supabase oleh user.)
 - [x] 7. Klik ganda Clear floor tidak boleh melompati dua lantai.
       (Migrasi `202612300005_clear_floor_expected_floor.sql`:
       `clear_roguelite_floor(uuid)` lama dihapus, versi baru memakai

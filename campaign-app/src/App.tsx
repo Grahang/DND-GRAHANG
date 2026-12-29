@@ -288,6 +288,32 @@ function App() {
     setBusy(false)
   }
 
+  function returnToLobby(message: string) {
+    setRoomResult(null)
+    setRoomRecord(null)
+    setRoomMembers([])
+    setCharacters([])
+    setNpcs([])
+    setActiveRun(null)
+    setRunFloorState(null)
+    setWipeProposals([])
+    setRoundEvents([])
+    setSnapshots([])
+    setAuthMessage(message)
+  }
+
+  async function removeRoomMember(member: RoomMember) {
+    if (!supabase || !roomResult) return
+    if (!window.confirm(`Keluarkan ${member.display_name} dari room? Pemain ini tidak bisa gabung lagi.`)) return
+    setBusy(true)
+    const { error } = await supabase.rpc('remove_room_member', {
+      p_room_id: roomResult.room_id,
+      p_user_id: member.user_id,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
   useEffect(() => {
     if (!supabase || !roomResult) {
       return
@@ -304,7 +330,11 @@ function App() {
         .eq('id', roomId)
         .single()
 
-      if (!error && data) {
+      if (error) {
+        if (error.code === 'PGRST116') returnToLobby('Kamu dikeluarkan dari room oleh host.')
+        return
+      }
+      if (data) {
         setRoomRecord(data as unknown as RoomRecord)
         setRoomName(data.name)
       }
@@ -320,6 +350,11 @@ function App() {
 
       if (membersError || !members) {
         setRoomMembers([])
+        return
+      }
+
+      if (userId && !members.some((member) => member.user_id === userId)) {
+        returnToLobby('Kamu dikeluarkan dari room oleh host.')
         return
       }
 
@@ -587,7 +622,7 @@ function App() {
       document.removeEventListener('visibilitychange', handleVisibility)
       if (channel) void supabase?.removeChannel(channel)
     }
-  }, [roomResult])
+  }, [roomResult, userId])
 
   async function moveToken(event: ReactMouseEvent<HTMLDivElement>) {
     if (!supabase || !roomResult || !userId) return
@@ -1320,10 +1355,23 @@ function App() {
             </form>
 
             {roomResult ? (
-              <section className="log-panel">
+              <section className="log-panel" data-mobile-section="log">
                 <h3>Room aktif</h3>
                 <p>Room ID: {roomResult.room_id}</p>
                 <p>Room code: <strong>{roomResult.room_code}</strong></p>
+                {isHost && roomMembers.some((member) => member.user_id !== userId) ? (
+                  <div className="host-player-list">
+                    <h4>Pemain</h4>
+                    {roomMembers.filter((member) => member.user_id !== userId).map((member) => (
+                      <div className="host-player-row" key={member.user_id}>
+                        <span>{member.display_name}</span>
+                        <button type="button" disabled={busy} onClick={() => void removeRoomMember(member)}>
+                          Keluarkan
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </section>
             ) : null}
 
