@@ -1,0 +1,78 @@
+# Roadmap Perbaikan VTT Grahang
+
+Branch: `perbaikan-vtt`.
+
+Cara kerja: setiap kali user mengetik **"lanjut"**, kerjakan SATU nomor
+berikutnya yang belum dicentang, tes, centang di sini, commit, lalu berhenti.
+Perubahan database lewat migrasi baru. `npm run build` dan `npm run lint`
+harus lolos. UI bahasa Indonesia.
+
+## Tahap 1: Keamanan dan Bug
+
+- [ ] 1. Cabut insert langsung ke `campaign_events` serta insert/update ke
+      `characters` untuk role `authenticated`, jika frontend tidak memakainya.
+- [ ] 2. `apply_ai_npcs` dan `complete_ai_dm_turn` hanya untuk edge function
+      (`service_role`); sesuaikan cek `auth.uid()`.
+      (Digabung dengan item 8 dan 9; dikerjakan setelah item 1. Edge function
+      verifikasi JWT dan meneruskan user id; RPC tetap cek keanggotaan room;
+      `anon`/`authenticated` tidak bisa memanggil; non-host boleh picu narasi,
+      dadu, NPC tersembunyi; lantai baru hanya jika lantai saat ini belum ada;
+      aksi + event + tutup turn atomik; OpenRouter ikut aturan yang sama.)
+- [ ] 3. Rate limit AI dan batas panjang `action`.
+- [ ] 4. Nama NPC tersembunyi tidak boleh masuk `campaign_events`.
+- [ ] 5. `propose_roguelite_wipe` harus cek keanggotaan room.
+- [ ] 6. Pemain yang dikeluarkan tidak bisa masuk lagi; batas pemain tetap
+      berlaku. Termasuk tombol "Keluarkan" untuk host di UI.
+- [ ] 7. Klik ganda Clear floor tidak boleh melompati dua lantai.
+- [ ] 8. AI yang dipicu non-host tetap bisa membuat lantai.
+- [ ] 9. Cancel giliran AI tidak meninggalkan NPC, dadu, atau lantai
+      setengah jadi.
+- [ ] 10. Refresh tidak mengeluarkan pemain dari room.
+
+## Tahap 2: Combat
+
+- [ ] 11. Initiative tracker, giliran, ronde, condition.
+- [ ] 12. Musuh lantai AI otomatis jadi token dengan HP dan AC.
+- [ ] 13. DM bisa menggerakkan semua token, mengubah HP, menambah/menghapus
+      musuh.
+
+## Tahap 3: Sheet
+
+- [ ] 14. Ability score, skill, saving throw, serangan, spell, resource.
+- [ ] 15. Klik serangan/skill/save langsung melempar dadu dengan modifier
+      benar.
+
+## Tahap 4: Roguelite
+
+- [ ] 16. Peta lantai bercabang: combat, elite, event, shop, rest, boss.
+- [ ] 17. Pilih 1 dari 3 hadiah.
+- [ ] 18. Relic, curse, gimmick berefek nyata dan bisa bersinergi, plus
+      pilihan risiko vs hadiah.
+- [ ] 19. Pisahkan progres sementara (hilang saat wipe) dan permanen (hub).
+
+## Tahap 5: Cerita
+
+- [ ] 20. AI-DM membaca `campaign_memory`: ingatan NPC, faksi, flag cerita,
+      run sebelumnya.
+- [ ] 21. DM menulis story arc (babak, NPC kunci, rahasia) yang diikuti AI.
+- [ ] 22. Journal dan handout.
+- [ ] 23. Usulan AI disetujui DM sebelum terlihat pemain.
+
+## Tahap 6: Peta dan Tampilan
+
+- [ ] 24. Upload peta, ukuran grid, ukur jarak, fog of war.
+- [ ] 25. Halaman depan: nama campaign, premis, ilustrasi, tombol
+      "Buat room (DM)" dan "Gabung room (Player)", `lang="id"`.
+- [ ] 26. Nyaman di HP.
+
+Catatan lintas tahap: pecah `App.tsx` per fitur secara bertahap saat bagian
+itu dikerjakan.
+
+Di luar cakupan: dynamic lighting, dadu 3D, musik, voice chat, marketplace.
+
+## Catatan Verifikasi
+
+Hasil verifikasi kode per 2026-12-30 untuk Tahap 1: semua 10 temuan
+terkonfirmasi benar. Rencana yang disetujui user: item 2, 8, 9 menjadi satu
+desain; fallback OpenRouter wajib mengikuti aturan yang sama dengan Gemini.
+Detail ada di `.github/copilot-instructions.md` dan laporan chat.
