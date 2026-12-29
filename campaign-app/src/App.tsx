@@ -818,6 +818,7 @@ function App() {
     setBusy(true)
     const { error } = await supabase.rpc('clear_roguelite_floor', {
       p_run_id: activeRun.id,
+      p_expected_floor: activeRun.floor_number,
     })
     if (error) setAuthMessage(error.message)
     setBusy(false)

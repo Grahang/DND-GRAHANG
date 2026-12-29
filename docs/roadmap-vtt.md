@@ -31,7 +31,11 @@ harus lolos. UI bahasa Indonesia.
       member aktif room. Perlu dijalankan di Supabase oleh user.)
 - [ ] 6. Pemain yang dikeluarkan tidak bisa masuk lagi; batas pemain tetap
       berlaku. Termasuk tombol "Keluarkan" untuk host di UI.
-- [ ] 7. Klik ganda Clear floor tidak boleh melompati dua lantai.
+- [x] 7. Klik ganda Clear floor tidak boleh melompati dua lantai.
+      (Migrasi `202612300005_clear_floor_expected_floor.sql`:
+      `clear_roguelite_floor(uuid)` lama dihapus, versi baru memakai
+      `p_expected_floor`; frontend mengirim `activeRun.floor_number`. Perlu
+      dijalankan di Supabase oleh user.)
 - [x] 8. AI yang dipicu non-host tetap bisa membuat lantai.
       (Selesai lewat desain item 2; non-host hanya boleh jika lantai aktif run
       belum dibuat.)
