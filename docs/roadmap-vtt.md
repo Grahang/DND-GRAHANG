@@ -9,8 +9,10 @@ harus lolos. UI bahasa Indonesia.
 
 ## Tahap 1: Keamanan dan Bug
 
-- [ ] 1. Cabut insert langsung ke `campaign_events` serta insert/update ke
+- [x] 1. Cabut insert langsung ke `campaign_events` serta insert/update ke
       `characters` untuk role `authenticated`, jika frontend tidak memakainya.
+      (Migrasi `202612300001_revoke_direct_table_writes.sql`; perlu dijalankan
+      di Supabase oleh user.)
 - [ ] 2. `apply_ai_npcs` dan `complete_ai_dm_turn` hanya untuk edge function
       (`service_role`); sesuaikan cek `auth.uid()`.
       (Digabung dengan item 8 dan 9; dikerjakan setelah item 1. Edge function
