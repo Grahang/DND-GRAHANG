@@ -230,6 +230,11 @@ Required Edge Function secret:
 
 - `GEMINI_API_KEY`
 
+Optional fallback secrets (used when Gemini fails or quota is exhausted):
+
+- `OPENROUTER_API_KEY`
+- `OPENROUTER_MODEL` (default `openrouter/free`)
+
 Deploy command:
 
 ```powershell
@@ -280,7 +285,7 @@ Enable:
 
 - Anonymous Sign-ins.
 - Realtime publication for current tables.
-- Edge Function Secret `GEMINI_API_KEY`.
+- Edge Function Secret `GEMINI_API_KEY` (optional fallback: `OPENROUTER_API_KEY`).
 
 Verify project URL and publishable key in `.env`:
 

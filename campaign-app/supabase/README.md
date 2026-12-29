@@ -89,18 +89,23 @@ Guest room memakai Supabase Anonymous Auth:
 Jika pesan browser tetap `Anonymous sign-ins are disabled`, provider belum aktif
 atau perubahan belum tersimpan. Jangan masukkan email/password untuk model ini.
 
-## 6. AI-DM Gemini
+## 6. AI-DM Gemini (dengan fallback OpenRouter)
 
 1. Buat Gemini API key di Google AI Studio.
 2. Buka Supabase Dashboard > Project Settings > Edge Functions > Secrets.
 3. Tambahkan secret `GEMINI_API_KEY`.
-4. Paste API key only as the secret value. Never paste it into browser `.env`,
+4. Opsional, agar AI-DM tetap jalan saat Gemini sibuk (503) atau kuota habis:
+   buat API key gratis di OpenRouter, lalu tambahkan secret `OPENROUTER_API_KEY`.
+   Model cadangan bisa diatur lewat secret `OPENROUTER_MODEL` (default
+   `openrouter/free`, yaitu router model gratis OpenRouter).
+5. Paste API key only as the secret value. Never paste it into browser `.env`,
    source code, Git, or chat.
-5. Deploy function `ai-dm-turn`:
+6. Deploy function `ai-dm-turn`:
 
 ```powershell
 supabase functions deploy ai-dm-turn --project-ref kuhwxfyqmaeytlktenab
 ```
 
-The function accepts a room member action and returns a Gemini JSON action.
-Allowed MVP actions are narration, story, and dice with at most 12 dice.
+The function tries Gemini first. If Gemini fails (busy, quota, bad response),
+it tries OpenRouter when `OPENROUTER_API_KEY` is set. If all providers fail,
+the client gets HTTP 502 with code `ai_unavailable` and a short message.

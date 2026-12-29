@@ -48,6 +48,108 @@ class HttpError extends Error {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+async function requestGemini(
+  apiKey: string,
+  systemPrompt: string,
+  contextJson: string,
+): Promise<string> {
+  const response = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{
+          role: "user",
+          parts: [{ text: contextJson }],
+        }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.8,
+          maxOutputTokens: 700,
+        },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    },
+  )
+
+  if (!response.ok) {
+    const responseText = await response.text()
+    throw new Error(`Gemini request failed: ${response.status} ${responseText}`)
+  }
+
+  const geminiData = await response.json()
+  const rawText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text
+  if (!rawText) throw new Error("Gemini returned no content")
+  return rawText
+}
+
+async function requestOpenRouter(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  contextJson: string,
+): Promise<string> {
+  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+      "X-Title": "Grahang Campaign",
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: contextJson },
+      ],
+      temperature: 0.8,
+      max_tokens: 700,
+    }),
+    signal: AbortSignal.timeout(20_000),
+  })
+
+  if (!response.ok) {
+    const responseText = await response.text()
+    throw new Error(`OpenRouter request failed: ${response.status} ${responseText}`)
+  }
+
+  const openRouterData = await response.json()
+  const rawText = openRouterData.choices?.[0]?.message?.content
+  if (!rawText) throw new Error("OpenRouter returned no content")
+  return rawText
+}
+
+function parseAiAction(rawText: string): AiAction {
+  let cleaned = String(rawText).trim()
+  if (cleaned.startsWith("```")) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim()
+  }
+
+  let action: AiAction
+  try {
+    action = JSON.parse(cleaned)
+  } catch {
+    const start = cleaned.indexOf("{")
+    const end = cleaned.lastIndexOf("}")
+    if (start === -1 || end <= start) throw new Error("AI returned invalid JSON")
+    try {
+      action = JSON.parse(cleaned.slice(start, end + 1))
+    } catch {
+      throw new Error("AI returned invalid JSON")
+    }
+  }
+
+  if (!["narration", "dice", "story", "floor", "npc"].includes(action.type)) {
+    throw new Error("AI action is not allowed")
+  }
+  return action
+}
+
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders })
@@ -63,12 +165,14 @@ Deno.serve(async (request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")
     const publishableKey = Deno.env.get("SUPABASE_ANON_KEY")
     const geminiKey = Deno.env.get("GEMINI_API_KEY")
+    const openRouterKey = Deno.env.get("OPENROUTER_API_KEY")
+    const openRouterModel = Deno.env.get("OPENROUTER_MODEL") || "openrouter/free"
 
     if (!supabaseUrl || !publishableKey) {
       throw new Error("Supabase function environment is incomplete")
     }
-    if (!geminiKey) {
-      throw new Error("GEMINI_API_KEY is not configured")
+    if (!geminiKey && !openRouterKey) {
+      throw new Error("AI provider is not configured: set GEMINI_API_KEY or OPENROUTER_API_KEY")
     }
 
     const authHeader = request.headers.get("Authorization")
@@ -183,48 +287,47 @@ Do not include markdown or text outside JSON.`
       },
     }
 
-    const geminiResponse = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": geminiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{
-            role: "user",
-            parts: [{ text: JSON.stringify(context) }],
-          }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.8,
-            maxOutputTokens: 700,
-          },
-        }),
-        signal: AbortSignal.timeout(20_000),
-      },
-    )
-
-    if (!geminiResponse.ok) {
-      const responseText = await geminiResponse.text()
-      throw new Error(`Gemini request failed: ${geminiResponse.status} ${responseText}`)
+    const contextJson = JSON.stringify(context)
+    const providers: Array<{ name: string; run: () => Promise<string> }> = []
+    if (geminiKey) {
+      providers.push({
+        name: "gemini",
+        run: () => requestGemini(geminiKey, systemPrompt, contextJson),
+      })
+    }
+    if (openRouterKey) {
+      providers.push({
+        name: "openrouter",
+        run: () => requestOpenRouter(openRouterKey, openRouterModel, systemPrompt, contextJson),
+      })
     }
 
-    const geminiData = await geminiResponse.json()
-    const rawText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text
-    if (!rawText) throw new Error("Gemini returned no content")
-
-    let action: AiAction
-    try {
-      action = JSON.parse(rawText)
-    } catch {
-      throw new Error("Gemini returned invalid JSON")
+    let action: AiAction | null = null
+    let lastError: unknown = null
+    const failures: string[] = []
+    for (const provider of providers) {
+      try {
+        const rawText = await provider.run()
+        action = parseAiAction(rawText)
+        break
+      } catch (providerError) {
+        lastError = providerError
+        failures.push(
+          `${provider.name}: ${providerError instanceof Error ? providerError.message : "unknown error"}`,
+        )
+      }
     }
 
-    if (!["narration", "dice", "story", "floor", "npc"].includes(action.type)) {
-      throw new Error("Gemini action is not allowed")
+    if (!action) {
+      console.error(`AI-DM providers failed: ${failures.join(" | ")}`)
+      if (
+        providers.length === 1 &&
+        lastError instanceof Error &&
+        (lastError.name === "TimeoutError" || lastError.name === "AbortError")
+      ) {
+        throw lastError
+      }
+      throw new HttpError(502, "ai_unavailable", "AI-DM sedang sibuk atau kuota habis. Coba lagi sebentar.")
     }
 
     let rollTotal: number | null = null
@@ -233,7 +336,7 @@ Do not include markdown or text outside JSON.`
       const dice = Array.isArray(action.dice) ? action.dice.slice(0, 12) : []
       const allowedDice = new Set(["d4", "d6", "d8", "d10", "d12", "d20", "d100"])
       if (dice.length === 0 || dice.some((die) => !allowedDice.has(die))) {
-        throw new Error("Gemini dice action is invalid")
+        throw new Error("AI dice action is invalid")
       }
 
       const exactlyOneD20 = dice.length === 1 && dice[0] === "d20"
@@ -276,7 +379,7 @@ Do not include markdown or text outside JSON.`
     if (action.type === "npc") {
       const npcProposals = Array.isArray(action.npcs) ? action.npcs.slice(0, 8) : []
       if (npcProposals.length === 0) {
-        throw new Error("Gemini npc action is invalid")
+        throw new Error("AI npc action is invalid")
       }
       const { error } = await client.rpc("apply_ai_npcs", {
         p_room_id: roomId,
