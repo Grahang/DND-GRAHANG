@@ -330,79 +330,37 @@ Do not include markdown or text outside JSON.`
       throw new HttpError(502, "ai_unavailable", "AI-DM sedang sibuk atau kuota habis. Coba lagi sebentar.")
     }
 
-    let rollTotal: number | null = null
-    let npcNames: string[] = []
-    if (action.type === "dice") {
-      const dice = Array.isArray(action.dice) ? action.dice.slice(0, 12) : []
-      const allowedDice = new Set(["d4", "d6", "d8", "d10", "d12", "d20", "d100"])
-      if (dice.length === 0 || dice.some((die) => !allowedDice.has(die))) {
-        throw new Error("AI dice action is invalid")
-      }
-
-      const exactlyOneD20 = dice.length === 1 && dice[0] === "d20"
-      const mode = exactlyOneD20 && action.mode
-        ? action.mode
-        : "normal"
-      const modifier = Number.isInteger(action.modifier) ? action.modifier ?? 0 : 0
-
-      const { data, error } = await client.rpc("roll_room_dice", {
-        p_room_id: roomId,
-        p_dice: dice,
-        p_modifier: modifier,
-        p_mode: mode,
-        p_ai_request_id: requestId,
-      })
-      if (error) throw new Error(error.message)
-      rollTotal = Number(data)
-    }
-
-    if (action.type === "floor") {
-      if (!run) throw new Error("No active roguelite run")
-      const enemyIds = Array.isArray(action.enemy_ids) ? action.enemy_ids.slice(0, 7) : []
-      const rewardIds = Array.isArray(action.reward_ids) ? action.reward_ids.slice(0, 4) : []
-      const shopOfferIds = Array.isArray(action.shop_offer_ids) ? action.shop_offer_ids.slice(0, 6) : []
-      const floorTemplateId = String(action.floor_template_id || "")
-      const gimmickId = action.gimmick_id ? String(action.gimmick_id) : null
-      const { error } = await client.rpc("apply_ai_floor", {
-        p_run_id: run.id,
-        p_floor_template_id: floorTemplateId,
-        p_gimmick_id: gimmickId,
-        p_enemy_ids: enemyIds,
-        p_reward_ids: rewardIds,
-        p_shop_offer_ids: shopOfferIds,
-        p_narration: action.narration || action.story || "AI-DM menyiapkan lantai.",
-        p_ai_request_id: requestId,
-      })
-      if (error) throw new Error(error.message)
-    }
-
-    if (action.type === "npc") {
-      const npcProposals = Array.isArray(action.npcs) ? action.npcs.slice(0, 8) : []
-      if (npcProposals.length === 0) {
-        throw new Error("AI npc action is invalid")
-      }
-      const { error } = await client.rpc("apply_ai_npcs", {
-        p_room_id: roomId,
-        p_npcs: npcProposals,
-        p_ai_request_id: requestId,
-      })
-      if (error) throw new Error(error.message)
-      npcNames = npcProposals
-        .map((npc) => String(npc.name || "").trim())
-        .filter(Boolean)
-    }
-
     const narration = action.narration || action.story || "AI-DM menunggu keputusan party."
-    const complete = await client.rpc("complete_ai_dm_turn", {
+
+    // Edge function verifies the user from the JWT and passes the user id.
+    // The single atomic RPC applies the action, writes the log event, and closes
+    // the turn. It re-checks room membership for p_actor_id and the turn guard,
+    // and anon/authenticated cannot call it (service_role only).
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")
+    if (!serviceRoleKey) {
+      throw new HttpError(500, "server_misconfigured", "SUPABASE_SERVICE_ROLE_KEY is not configured")
+    }
+    const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+
+    const complete = await serviceClient.rpc("complete_ai_dm_turn", {
       p_room_id: roomId,
       p_request_id: requestId,
-      p_payload: {
-        label: "AI-Dungeon Master",
-        detail: narration,
-        action: action.type,
-        roll_total: rollTotal,
-        npcs: npcNames,
+      p_actor_id: user.id,
+      p_action: {
+        type: action.type,
+        narration,
         player_action: playerAction,
+        dice: Array.isArray(action.dice) ? action.dice.slice(0, 12) : undefined,
+        modifier: action.modifier ?? 0,
+        mode: action.mode ?? "normal",
+        floor_template_id: action.floor_template_id ?? null,
+        gimmick_id: action.gimmick_id ?? null,
+        enemy_ids: Array.isArray(action.enemy_ids) ? action.enemy_ids.slice(0, 7) : [],
+        reward_ids: Array.isArray(action.reward_ids) ? action.reward_ids.slice(0, 4) : [],
+        shop_offer_ids: Array.isArray(action.shop_offer_ids) ? action.shop_offer_ids.slice(0, 6) : [],
+        npcs: Array.isArray(action.npcs) ? action.npcs.slice(0, 8) : [],
       },
     })
     if (complete.error) {
@@ -413,11 +371,17 @@ Do not include markdown or text outside JSON.`
     }
     turnFinished = true
 
+    const applied = (complete.data ?? {}) as {
+      action?: string
+      roll_total?: number | null
+      npcs?: string[]
+    }
+
     return Response.json({
       narration,
       action: action.type,
-      roll_total: rollTotal,
-      npcs: npcNames,
+      roll_total: applied.roll_total ?? null,
+      npcs: Array.isArray(applied.npcs) ? applied.npcs : [],
     }, { headers: corsHeaders })
   } catch (error) {
     const isTimeout = error instanceof Error &&

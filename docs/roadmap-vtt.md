@@ -13,22 +13,26 @@ harus lolos. UI bahasa Indonesia.
       `characters` untuk role `authenticated`, jika frontend tidak memakainya.
       (Migrasi `202612300001_revoke_direct_table_writes.sql`; perlu dijalankan
       di Supabase oleh user.)
-- [ ] 2. `apply_ai_npcs` dan `complete_ai_dm_turn` hanya untuk edge function
+- [x] 2. `apply_ai_npcs` dan `complete_ai_dm_turn` hanya untuk edge function
       (`service_role`); sesuaikan cek `auth.uid()`.
-      (Digabung dengan item 8 dan 9; dikerjakan setelah item 1. Edge function
-      verifikasi JWT dan meneruskan user id; RPC tetap cek keanggotaan room;
-      `anon`/`authenticated` tidak bisa memanggil; non-host boleh picu narasi,
-      dadu, NPC tersembunyi; lantai baru hanya jika lantai saat ini belum ada;
-      aksi + event + tutup turn atomik; OpenRouter ikut aturan yang sama.)
+      (Digabung dengan item 8 dan 9. Migrasi
+      `202612300002_ai_dm_atomic_action.sql`: `apply_ai_npcs` dan
+      `apply_ai_floor` dihapus; `complete_ai_dm_turn` versi baru atomik,
+      khusus `service_role`, menerima `p_actor_id`, cek member aktif room dan
+      guard turn. Edge function meneruskan user id dari JWT. Perlu dijalankan
+      di Supabase dan Edge Function di-deploy oleh user.)
 - [ ] 3. Rate limit AI dan batas panjang `action`.
 - [ ] 4. Nama NPC tersembunyi tidak boleh masuk `campaign_events`.
 - [ ] 5. `propose_roguelite_wipe` harus cek keanggotaan room.
 - [ ] 6. Pemain yang dikeluarkan tidak bisa masuk lagi; batas pemain tetap
       berlaku. Termasuk tombol "Keluarkan" untuk host di UI.
 - [ ] 7. Klik ganda Clear floor tidak boleh melompati dua lantai.
-- [ ] 8. AI yang dipicu non-host tetap bisa membuat lantai.
-- [ ] 9. Cancel giliran AI tidak meninggalkan NPC, dadu, atau lantai
+- [x] 8. AI yang dipicu non-host tetap bisa membuat lantai.
+      (Selesai lewat desain item 2; non-host hanya boleh jika lantai aktif run
+      belum dibuat.)
+- [x] 9. Cancel giliran AI tidak meninggalkan NPC, dadu, atau lantai
       setengah jadi.
+      (Selesai lewat desain item 2; aksi + event + tutup turn satu transaksi.)
 - [ ] 10. Refresh tidak mengeluarkan pemain dari room.
 
 ## Tahap 2: Combat
