@@ -155,7 +155,7 @@ Deno.serve(async (request) => {
     return new Response("ok", { headers: corsHeaders })
   }
 
-  let supabase: ReturnType<typeof createClient> | null = null
+  let cleanupTurn: ((outcome: string) => Promise<void>) | null = null
   let roomId = ""
   let requestId = ""
   let turnStarted = false
@@ -181,7 +181,13 @@ Deno.serve(async (request) => {
     const client = createClient(supabaseUrl, publishableKey, {
       global: { headers: { Authorization: authHeader } },
     })
-    supabase = client
+    cleanupTurn = async (outcome: string) => {
+      await client.rpc("finish_ai_dm_turn", {
+        p_room_id: roomId,
+        p_request_id: requestId,
+        p_outcome: outcome,
+      })
+    }
 
     const {
       data: { user },
@@ -387,18 +393,14 @@ Do not include markdown or text outside JSON.`
     const isTimeout = error instanceof Error &&
       (error.name === "TimeoutError" || error.name === "AbortError")
 
-    if (supabase && turnStarted && !turnFinished) {
+    if (cleanupTurn && turnStarted && !turnFinished) {
       const outcome = isTimeout
         ? "timeout"
         : error instanceof HttpError && error.code === "ai_cancelled"
           ? "cancelled"
           : "error"
       try {
-        await supabase.rpc("finish_ai_dm_turn", {
-          p_room_id: roomId,
-          p_request_id: requestId,
-          p_outcome: outcome,
-        })
+        await cleanupTurn(outcome)
       } catch {
         // Cleanup failure is safe: stale turns expire after 60 seconds.
       }

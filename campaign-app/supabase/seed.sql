@@ -1,0 +1,2 @@
+-- Local development seed. Catalog rows are created by migrations.
+-- Add local-only test data here if needed.
