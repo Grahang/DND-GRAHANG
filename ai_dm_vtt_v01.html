@@ -1,0 +1,1013 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DND Grahang - AI-DM VTT</title>
+  <style>
+    :root {
+      --bg: #131b2b;
+      --surface: #2f4a63;
+      --accent: #5b91a3;
+      --mint: #cfeae0;
+      --text: #edf6f3;
+      --muted: #aebfc5;
+      --danger: #d66b76;
+      --amber: #d3a75c;
+      --border: rgba(207, 234, 224, .16);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      background: linear-gradient(145deg, #0e1522, var(--bg));
+      font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    button, input, select, textarea {
+      font: inherit;
+    }
+    button {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      background: rgba(47, 74, 99, .84);
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .hidden { display: none !important; }
+    #error-banner {
+      position: fixed;
+      z-index: 1000;
+      left: 12px;
+      right: 12px;
+      top: 12px;
+      display: none;
+      padding: 10px 12px;
+      border: 1px solid var(--danger);
+      border-radius: 8px;
+      background: #4c2028;
+    }
+    .app-header {
+      position: sticky;
+      z-index: 20;
+      top: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 58px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(19, 27, 43, .94);
+      backdrop-filter: blur(12px);
+    }
+    .app-header h1 { margin: 0; font-size: 18px; }
+    .header-actions { display: flex; gap: 8px; }
+    .header-actions button { padding: 8px 10px; }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      max-width: 1600px;
+      margin: auto;
+      padding: 12px;
+    }
+    .panel {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: rgba(47, 74, 99, .42);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, .12);
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-head h2, .panel-head h3 { margin: 0; font-size: 15px; }
+    .map-panel { min-width: 0; }
+    .map-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 10px;
+    }
+    .map-toolbar label { color: var(--muted); }
+    .map-toolbar input[type="range"] { width: 90px; }
+    .map-toolbar button { padding: 7px 9px; }
+    #tactical-map {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 12 / 8;
+      max-height: calc(100vh - 210px);
+      overflow: hidden;
+      border-top: 1px solid var(--border);
+      background: #1b2a38;
+      touch-action: none;
+    }
+    #map-image {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: .72;
+      pointer-events: none;
+    }
+    #grid-layer {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+    }
+    .grid-cell {
+      position: relative;
+      border-right: 1px solid rgba(207, 234, 224, .20);
+      border-bottom: 1px solid rgba(207, 234, 224, .20);
+    }
+    .grid-cell::after {
+      content: attr(data-coordinate);
+      position: absolute;
+      left: 3px;
+      top: 2px;
+      color: rgba(207, 234, 224, .48);
+      font-size: 9px;
+      pointer-events: none;
+    }
+    #grid-layer.no-grid { background: transparent; }
+    #grid-layer.no-grid .grid-cell { border-color: transparent; }
+    #grid-layer.no-grid .grid-cell::after { display: none; }
+    .token {
+      position: absolute;
+      z-index: 5;
+      width: 8%;
+      aspect-ratio: 1;
+      border: 2px solid var(--mint);
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      color: #10202a;
+      background: var(--accent);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, .5);
+      cursor: grab;
+      transform: translate(-50%, -50%);
+    }
+    .token:active { cursor: grabbing; }
+    .token img { width: 100%; height: 100%; object-fit: cover; }
+    .token.initials { font-weight: 800; }
+    .token.npc {
+      border-color: var(--amber);
+      border-radius: 8px 50% 50% 50%;
+      color: #261a09;
+      background: #c99346;
+      clip-path: polygon(20% 0, 100% 0, 100% 80%, 80% 100%, 0 100%, 0 20%);
+    }
+    .token.hidden-npc { opacity: .18; filter: grayscale(1); }
+    .token-name {
+      position: absolute;
+      z-index: 6;
+      left: 50%;
+      bottom: -17px;
+      transform: translateX(-50%);
+      max-width: 80px;
+      overflow: hidden;
+      color: white;
+      font-size: 9px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-shadow: 0 1px 2px black;
+    }
+    .players { display: grid; gap: 10px; }
+    .player-card {
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: rgba(19, 27, 43, .76);
+    }
+    .player-card.active { border-color: var(--mint); box-shadow: 0 0 0 1px var(--mint); }
+    .player-top {
+      display: grid;
+      grid-template-columns: 44px 1fr auto;
+      gap: 8px;
+      align-items: center;
+    }
+    .portrait {
+      width: 44px;
+      height: 44px;
+      border: 1px solid var(--border);
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      background: var(--surface);
+      font-weight: 800;
+    }
+    .portrait img { width: 100%; height: 100%; object-fit: cover; }
+    .player-name { font-weight: 800; }
+    .player-meta { color: var(--muted); font-size: 12px; }
+    .player-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .stat {
+      padding: 6px;
+      border-radius: 7px;
+      background: rgba(91, 145, 163, .12);
+      text-align: center;
+    }
+    .stat b { display: block; font-size: 13px; }
+    .stat span { color: var(--muted); font-size: 11px; }
+    .hp-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .hp-row button { width: 28px; height: 28px; }
+    .resource-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .chip {
+      padding: 5px 7px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: rgba(91, 145, 163, .12);
+    }
+    .card-actions { display: flex; gap: 5px; margin-top: 8px; }
+    .card-actions button { flex: 1; padding: 7px 5px; }
+    .side-panel { min-width: 0; }
+    .dice-tray { padding: 10px; }
+    .dice-buttons {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .dice-buttons button { min-height: 38px; }
+    .queue {
+      min-height: 38px;
+      margin: 8px 0;
+      padding: 8px;
+      border-radius: 8px;
+      background: rgba(19, 27, 43, .76);
+      color: var(--mint);
+    }
+    .dice-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .dice-footer button { min-height: 38px; }
+    .mode-row { display: flex; gap: 6px; margin: 8px 0; }
+    .mode-row button { flex: 1; padding: 7px; }
+    .mode-row button.selected { border-color: var(--mint); background: rgba(207, 234, 224, .16); }
+    .action-box { display: grid; gap: 7px; padding: 10px; }
+    .action-box select, .action-box input, .action-box textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      background: rgba(19, 27, 43, .88);
+      padding: 9px;
+    }
+    .action-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+    .log-list {
+      max-height: 230px;
+      overflow: auto;
+      padding: 8px 10px;
+    }
+    .log-entry {
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .log-entry.time { color: var(--muted); font-size: 11px; }
+    .npc-list { display: grid; gap: 7px; padding: 10px; }
+    .npc-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      align-items: center;
+    }
+    .npc-row button { padding: 6px; }
+    .npc-controls { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; }
+    #live-json {
+      max-height: 220px;
+      margin: 10px;
+      padding: 8px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0d1623;
+      color: var(--mint);
+      font: 11px/1.45 monospace;
+      white-space: pre-wrap;
+    }
+    #live-json.blurred { filter: blur(5px); user-select: none; }
+    dialog {
+      width: min(680px, calc(100% - 24px));
+      max-height: calc(100vh - 24px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      color: var(--text);
+      background: #1a2637;
+    }
+    dialog::backdrop { background: rgba(5, 10, 18, .72); }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .modal-body { padding: 10px; }
+    .edit-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .edit-grid label { display: grid; gap: 4px; }
+    .edit-grid input, .edit-grid textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      color: var(--text);
+      background: rgba(19, 27, 43, .88);
+      padding: 8px;
+    }
+    @media (min-width: 1024px) {
+      .layout { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+      .players { grid-column: 1 / -1; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      .map-column { grid-column: 1; }
+      .side-panel { grid-column: 2; }
+    }
+    @media (max-width: 640px) {
+      .app-header h1 { font-size: 15px; }
+      .layout { padding: 7px; gap: 7px; }
+      .map-toolbar { gap: 5px; }
+      .map-toolbar label { display: none; }
+      .player-stats { grid-template-columns: repeat(3, 1fr); }
+      .edit-grid { grid-template-columns: 1fr; }
+      .dice-buttons { grid-template-columns: repeat(4, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div id="error-banner" role="alert"></div>
+  <header class="app-header">
+    <h1>DND Grahang</h1>
+    <div class="header-actions">
+      <button id="reset-button" type="button">Reset Simulasi</button>
+      <button id="save-button" type="button">Simpan</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel map-column">
+      <div class="panel-head">
+        <h2 id="map-title">Gudang Pelabuhan</h2>
+        <strong id="active-npc-label">Jarak ke NPC aktif: -</strong>
+      </div>
+      <div class="map-toolbar">
+        <button id="grid-toggle" type="button">Grid: Aktif</button>
+        <label for="opacity-slider">Opasitas</label>
+        <input id="opacity-slider" type="range" min="10" max="100" value="72">
+        <button id="map-upload-button" type="button">Upload Peta</button>
+        <input id="map-upload" type="file" accept="image/*" hidden>
+      </div>
+      <div id="tactical-map">
+        <img id="map-image" alt="" hidden>
+        <div id="grid-layer"></div>
+      </div>
+    </section>
+
+    <aside class="side-panel">
+      <section class="panel">
+        <div class="panel-head"><h2>Dice Tray</h2></div>
+        <div class="dice-tray">
+          <div class="dice-buttons" id="dice-buttons"></div>
+          <div class="mode-row">
+            <button type="button" data-mode="advantage">Advantage</button>
+            <button type="button" data-mode="disadvantage">Disadvantage</button>
+            <button type="button" data-mode="none" class="selected">Normal</button>
+          </div>
+          <label>Modifier
+            <input id="dice-modifier" type="number" value="0" style="width:70px">
+          </label>
+          <div class="queue" id="dice-queue">Antrean: kosong (0/12)</div>
+          <div class="dice-footer">
+            <button id="clear-dice" type="button">Hapus</button>
+            <button id="roll-dice" type="button">Lempar</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" style="margin-top:12px">
+        <div class="panel-head"><h2>Aksi Bebas</h2></div>
+        <div class="action-box">
+          <select id="active-player"></select>
+          <div class="action-row">
+            <input id="action-input" type="text" placeholder="Tulis aksi...">
+            <button id="add-action" type="button">Masukkan</button>
+          </div>
+        </div>
+        <div class="log-list" id="story-log"></div>
+      </section>
+
+      <section class="panel" style="margin-top:12px">
+        <div class="panel-head"><h2>Panel Rahasia DM</h2></div>
+        <div class="npc-controls">
+          <button id="add-npc" type="button">Tambah NPC</button>
+          <button id="blur-toggle" type="button">Blur Rahasia: Off</button>
+        </div>
+        <div class="npc-list" id="npc-list"></div>
+        <pre id="live-json"></pre>
+      </section>
+    </aside>
+
+    <section class="panel players" id="players-panel"></section>
+  </main>
+
+  <dialog id="sheet-dialog">
+    <div class="modal-head">
+      <h2 id="sheet-title">Edit Character</h2>
+      <button id="close-sheet" type="button">Tutup</button>
+    </div>
+    <div class="modal-body">
+      <div class="edit-grid" id="sheet-fields"></div>
+      <div style="margin-top:10px">
+        <button id="portrait-upload-button" type="button">Upload Potret 160x160</button>
+        <input id="portrait-upload" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+        <button id="save-sheet" type="button">Simpan Character</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const STORAGE_KEY = "dnd-grahang-vtt-v1";
+      let memoryFallback = null;
+
+      const defaultPlayers = [
+        {
+          id: "pc1", name: "Sumbul Alkatiri", player: "RecrituM", className: "Rogue", level: 4,
+          species: "Reborn", ac: 16, hp: 23, maxHp: 23, tempHp: 0, init: 5, speed: 30,
+          climb: 30, passive: 13, coordinate: "A1",
+          resources: [{ name: "Sneak Attack", value: "2d6", max: null }, { name: "Knowledge", value: 2, max: 2, rest: "long" }, { name: "Lucky", value: 2, max: 2, rest: "long" }, { name: "Potion", value: 5, max: null }],
+          portrait: null
+        },
+        { id: "pc2", name: "Player 2", player: "-", className: "-", level: 1, species: "-", ac: 10, hp: 10, maxHp: 10, tempHp: 0, init: 0, speed: 30, climb: null, passive: 10, coordinate: "B1", resources: [], portrait: null },
+        { id: "pc3", name: "Player 3", player: "-", className: "-", level: 1, species: "-", ac: 10, hp: 10, maxHp: 10, tempHp: 0, init: 0, speed: 30, climb: null, passive: 10, coordinate: "C1", resources: [], portrait: null },
+        { id: "pc4", name: "Player 4", player: "-", className: "-", level: 1, species: "-", ac: 10, hp: 10, maxHp: 10, tempHp: 0, init: 0, speed: 30, climb: null, passive: 10, coordinate: "D1", resources: [], portrait: null },
+        { id: "pc5", name: "Player 5", player: "-", className: "-", level: 1, species: "-", ac: 10, hp: 10, maxHp: 10, tempHp: 0, init: 0, speed: 30, climb: null, passive: 10, coordinate: "E1", resources: [], portrait: null }
+      ];
+
+      const defaultState = {
+        mapName: "Gudang Pelabuhan",
+        mapImage: null,
+        gridVisible: true,
+        mapOpacity: 72,
+        players: defaultPlayers,
+        npcs: [],
+        activePlayerId: "pc1",
+        activeNpcId: null,
+        diceQueue: [],
+        diceMode: "none",
+        diceModifier: 0,
+        log: [],
+        blurred: false,
+        checkpoint: null
+      };
+
+      function clone(value) {
+        return JSON.parse(JSON.stringify(value));
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) return { ...clone(defaultState), ...JSON.parse(raw) };
+        } catch (error) {
+          showError("localStorage tidak tersedia. Memori sementara dipakai.");
+        }
+        if (memoryFallback) return memoryFallback;
+        return clone(defaultState);
+      }
+
+      let state = loadState();
+      if (!state.checkpoint) {
+        state.checkpoint = {
+          playerPositions: Object.fromEntries(state.players.map(player => [player.id, player.coordinate])),
+          playerHp: Object.fromEntries(state.players.map(player => [player.id, { hp: player.hp, tempHp: player.tempHp }])),
+          npcPositions: {},
+          npcDiscovered: {},
+          npcDisposition: {}
+        };
+        persist();
+      }
+
+      function persist() {
+        try {
+          memoryFallback = clone(state);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (error) {
+          memoryFallback = clone(state);
+          showError("Penyimpanan penuh atau diblokir. Perubahan tetap ada di memori.");
+        }
+      }
+
+      function showError(message) {
+        const banner = document.getElementById("error-banner");
+        banner.textContent = message;
+        banner.style.display = "block";
+        clearTimeout(showError.timer);
+        showError.timer = setTimeout(() => { banner.style.display = "none"; }, 5000);
+      }
+
+      window.addEventListener("error", event => showError("Error: " + event.message));
+      window.addEventListener("unhandledrejection", event => showError("Unhandled rejection: " + (event.reason?.message || event.reason || "Tidak diketahui")));
+
+      const coordinateColumns = "ABCDEFGHIJKL".split("");
+
+      function coordinateLabel(index) {
+        const column = index % 12;
+        const row = Math.floor(index / 12);
+        return coordinateColumns[column] + (row + 1);
+      }
+
+      function renderGrid() {
+        const grid = document.getElementById("grid-layer");
+        grid.className = state.gridVisible ? "" : "no-grid";
+        grid.innerHTML = "";
+        for (let index = 0; index < 96; index++) {
+          const cell = document.createElement("button");
+          cell.type = "button";
+          cell.className = "grid-cell";
+          cell.dataset.coordinate = coordinateLabel(index);
+          cell.setAttribute("aria-label", "Pindah token aktif ke " + coordinateLabel(index));
+          grid.appendChild(cell);
+        }
+
+        state.players.forEach(player => addToken(player, "pc"));
+        state.npcs.forEach(npc => {
+          if (npc.discovered || !state.blurred) addToken(npc, "npc");
+        });
+
+        const image = document.getElementById("map-image");
+        image.hidden = !state.mapImage;
+        image.src = state.mapImage || "";
+        image.style.opacity = String(state.mapOpacity / 100);
+        document.getElementById("grid-toggle").textContent = "Grid: " + (state.gridVisible ? "Aktif" : "Off");
+        document.getElementById("opacity-slider").value = state.mapOpacity;
+      }
+
+      function addToken(entity, kind) {
+        const match = entity.coordinate.match(/^([A-L])([1-8])$/i);
+        if (!match) return;
+        const col = coordinateColumns.indexOf(match[1].toUpperCase());
+        const row = Number(match[2]) - 1;
+        const token = document.createElement("div");
+        token.className = "token " + (kind === "npc" ? "npc " : "") + (entity.portrait ? "" : "initials ");
+        token.classList.toggle("hidden-npc", kind === "npc" && !entity.discovered);
+        token.dataset.entityId = entity.id;
+        token.dataset.kind = kind;
+        token.style.left = ((col + .5) / 12 * 100) + "%";
+        token.style.top = ((row + .5) / 8 * 100) + "%";
+        if (entity.portrait) {
+          const image = document.createElement("img");
+          image.src = entity.portrait;
+          token.appendChild(image);
+        } else {
+          token.appendChild(document.createTextNode(initials(entity.name)));
+        }
+        const name = document.createElement("span");
+        name.className = "token-name";
+        name.textContent = entity.name;
+        token.appendChild(name);
+        token.addEventListener("click", event => {
+          event.stopPropagation();
+          if (kind === "npc") state.activeNpcId = entity.id;
+          else state.activePlayerId = entity.id;
+          persist();
+          renderAll();
+        });
+        document.getElementById("tactical-map").appendChild(token);
+      }
+
+      function initials(name) {
+        return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+      }
+
+      function distanceToActiveNpc(player) {
+        if (!state.activeNpcId) return null;
+        const npc = state.npcs.find(item => item.id === state.activeNpcId);
+        if (!npc) return null;
+        const pcMatch = player.coordinate.match(/^([A-L])([1-8])$/);
+        const npcMatch = npc.coordinate.match(/^([A-L])([1-8])$/);
+        if (!pcMatch || !npcMatch) return null;
+        const dx = Math.abs(coordinateColumns.indexOf(pcMatch[1]) - coordinateColumns.indexOf(npcMatch[1]));
+        const dy = Math.abs(Number(pcMatch[2]) - Number(npcMatch[2]));
+        return Math.round(Math.sqrt(dx * dx + dy * dy) * 5);
+      }
+
+      function renderPlayers() {
+        const panel = document.getElementById("players-panel");
+        panel.innerHTML = "";
+        state.players.forEach(player => {
+          const card = document.createElement("article");
+          card.className = "player-card" + (player.id === state.activePlayerId ? " active" : "");
+          card.dataset.playerId = player.id;
+          const speed = player.speed + " ft. Walking" + (player.climb ? " / " + player.climb + " ft. Climbing" : "");
+          const distance = distanceToActiveNpc(player);
+          card.innerHTML =
+            '<div class="player-top">' +
+              '<div class="portrait">' + (player.portrait ? '<img src="' + player.portrait + '" alt="">' : initials(player.name)) + '</div>' +
+              '<div><div class="player-name">' + escapeHtml(player.name) + '</div><div class="player-meta">' + escapeHtml(player.className) + ' ' + player.level + ' · ' + escapeHtml(player.species) + '</div></div>' +
+              '<button type="button" data-action="active">Aktif</button>' +
+            '</div>' +
+            '<div class="hp-row"><strong>HP ' + player.hp + ' / ' + player.maxHp + '</strong><button type="button" data-action="hp-minus">-</button><button type="button" data-action="hp-plus">+</button><span>Temp ' + player.tempHp + '</span></div>' +
+            '<div class="player-stats">' +
+              '<div class="stat"><b>' + player.ac + '</b><span>AC</span></div>' +
+              '<div class="stat"><b>+' + player.init + '</b><span>Initiative</span></div>' +
+              '<div class="stat"><b>' + player.passive + '</b><span>Passive</span></div>' +
+              '<div class="stat"><b>' + player.coordinate + '</b><span>Koordinat</span></div>' +
+              '<div class="stat"><b>' + escapeHtml(speed) + '</b><span>Speed</span></div>' +
+              '<div class="stat"><b>' + (distance == null ? "-" : distance + " ft.") + '</b><span>NPC Aktif</span></div>' +
+            '</div>' +
+            '<div class="resource-row">' + player.resources.map((resource, index) => '<button type="button" class="chip" data-action="resource" data-resource="' + index + '">' + escapeHtml(resource.name) + ': ' + escapeHtml(resource.value) + '</button>').join("") + '</div>' +
+            '<div class="card-actions"><button type="button" data-action="sheet">Sheet / Edit</button><button type="button" data-action="short-rest">SR</button><button type="button" data-action="long-rest">LR</button></div>';
+          panel.appendChild(card);
+        });
+      }
+
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char]));
+      }
+
+      function renderActivePlayerSelect() {
+        const select = document.getElementById("active-player");
+        select.innerHTML = state.players.map(player => '<option value="' + player.id + '"' + (player.id === state.activePlayerId ? " selected" : "") + '>' + escapeHtml(player.name) + '</option>').join("");
+      }
+
+      function renderDice() {
+        document.getElementById("dice-modifier").value = state.diceModifier;
+        const diceTypes = ["d4", "d6", "d8", "d10", "d12", "d20", "d100"];
+        document.getElementById("dice-buttons").innerHTML = diceTypes.map(die => '<button type="button" data-die="' + die + '">' + die + '</button>').join("");
+        const counts = {};
+        state.diceQueue.forEach(die => counts[die] = (counts[die] || 0) + 1);
+        const terms = Object.keys(counts).map(die => counts[die] + die).join(" + ");
+        const suffix = state.diceModifier ? " " + (state.diceModifier > 0 ? "+" : "") + state.diceModifier : "";
+        document.getElementById("dice-queue").textContent = "Antrean: " + (terms ? terms + suffix : "kosong") + " (" + state.diceQueue.length + "/12)";
+        document.querySelectorAll("[data-mode]").forEach(button => button.classList.toggle("selected", button.dataset.mode === state.diceMode));
+        const exactlyOneD20 = state.diceQueue.length === 1 && state.diceQueue[0] === "d20";
+        if (!exactlyOneD20 && state.diceMode !== "none") {
+          state.diceMode = "none";
+          document.querySelectorAll("[data-mode]").forEach(button => button.classList.toggle("selected", button.dataset.mode === "none"));
+        }
+      }
+
+      function renderLog() {
+        const log = document.getElementById("story-log");
+        log.innerHTML = state.log.slice(-30).reverse().map(entry =>
+          '<div class="log-entry"><div>' + escapeHtml(entry.text) + '</div><div class="log-entry time">' + escapeHtml(entry.time) + '</div></div>'
+        ).join("");
+      }
+
+      function renderNpcList() {
+        const list = document.getElementById("npc-list");
+        list.innerHTML = state.npcs.map(npc =>
+          '<div class="npc-row"><button type="button" data-npc-active="' + npc.id + '">' + escapeHtml(npc.name) + ' · ' + escapeHtml(npc.coordinate) + '</button><div>' +
+          '<button type="button" data-npc-action="toggle" data-npc-id="' + npc.id + '">' + (npc.discovered ? "Hide" : "Reveal") + '</button> ' +
+          '<button type="button" data-npc-action="delete" data-npc-id="' + npc.id + '">Hapus</button></div></div>'
+        ).join("") || '<div class="npc-row"><span>Belum ada NPC</span></div>';
+        document.getElementById("live-json").textContent = JSON.stringify({
+          players: state.players,
+          npcs: state.npcs,
+          activePlayerId: state.activePlayerId,
+          activeNpcId: state.activeNpcId,
+          log: state.log
+        }, null, 2);
+      }
+
+      function renderAll() {
+        renderGrid();
+        renderPlayers();
+        renderActivePlayerSelect();
+        renderDice();
+        renderLog();
+        renderNpcList();
+        document.getElementById("map-title").textContent = state.mapName;
+        const activeNpc = state.npcs.find(npc => npc.id === state.activeNpcId);
+        document.getElementById("active-npc-label").textContent = activeNpc ? "NPC aktif: " + activeNpc.name : "Jarak ke NPC aktif: -";
+        document.getElementById("live-json").classList.toggle("blurred", state.blurred);
+        document.getElementById("blur-toggle").textContent = "Blur Rahasia: " + (state.blurred ? "On" : "Off");
+      }
+
+      function addLog(text) {
+        state.log.push({ text, time: new Date().toLocaleString("id-ID") });
+        persist();
+        renderLog();
+        renderNpcList();
+      }
+
+      document.getElementById("grid-layer").addEventListener("click", event => {
+        const cell = event.target.closest(".grid-cell");
+        if (!cell) return;
+        const player = state.players.find(item => item.id === state.activePlayerId);
+        if (player) player.coordinate = cell.dataset.coordinate;
+        persist();
+        renderAll();
+      });
+
+      document.getElementById("players-panel").addEventListener("click", event => {
+        const button = event.target.closest("button");
+        const card = event.target.closest(".player-card");
+        if (!button || !card) return;
+        const player = state.players.find(item => item.id === card.dataset.playerId);
+        if (!player) return;
+        const action = button.dataset.action;
+        if (action === "active") state.activePlayerId = player.id;
+        if (action === "hp-minus") player.hp = Math.max(0, player.hp - 1);
+        if (action === "hp-plus") player.hp = Math.min(player.maxHp, player.hp + 1);
+        if (action === "resource") {
+          const resource = player.resources[Number(button.dataset.resource)];
+          if (typeof resource.value === "number") resource.value = Math.max(0, resource.value - 1);
+        }
+        if (action === "short-rest") {
+          player.resources.forEach(resource => {
+            if (resource.rest === "short" && resource.max != null) resource.value = resource.max;
+          });
+        }
+        if (action === "long-rest") {
+          player.hp = player.maxHp;
+          player.tempHp = 0;
+          player.resources.forEach(resource => {
+            if (resource.rest === "long" && resource.max != null) resource.value = resource.max;
+          });
+        }
+        if (action === "sheet") openSheet(player.id);
+        persist();
+        renderAll();
+      });
+
+      let editingPlayerId = null;
+      function openSheet(playerId) {
+        editingPlayerId = playerId;
+        const player = state.players.find(item => item.id === playerId);
+        if (!player) return;
+        document.getElementById("sheet-title").textContent = player.name;
+        document.getElementById("sheet-fields").innerHTML =
+          '<label>Nama<input name="name" value="' + escapeHtml(player.name) + '"></label>' +
+          '<label>Player<input name="player" value="' + escapeHtml(player.player) + '"></label>' +
+          '<label>Kelas<input name="className" value="' + escapeHtml(player.className) + '"></label>' +
+          '<label>Level<input name="level" type="number" value="' + player.level + '"></label>' +
+          '<label>Spesies<input name="species" value="' + escapeHtml(player.species) + '"></label>' +
+          '<label>AC<input name="ac" type="number" value="' + player.ac + '"></label>' +
+          '<label>HP Saat Ini<input name="hp" type="number" value="' + player.hp + '"></label>' +
+          '<label>HP Maksimum<input name="maxHp" type="number" value="' + player.maxHp + '"></label>' +
+          '<label>Temp HP<input name="tempHp" type="number" value="' + player.tempHp + '"></label>' +
+          '<label>Initiative<input name="init" type="number" value="' + player.init + '"></label>' +
+          '<label>Speed<input name="speed" type="number" value="' + player.speed + '"></label>' +
+          '<label>Climb<input name="climb" type="number" value="' + (player.climb ?? "") + '"></label>' +
+          '<label>Passive Perception<input name="passive" type="number" value="' + player.passive + '"></label>' +
+          '<label>Koordinat<input name="coordinate" value="' + player.coordinate + '"></label>';
+        document.getElementById("sheet-dialog").showModal();
+      }
+
+      document.getElementById("close-sheet").addEventListener("click", () => document.getElementById("sheet-dialog").close());
+      document.getElementById("save-sheet").addEventListener("click", () => {
+        const player = state.players.find(item => item.id === editingPlayerId);
+        if (!player) return;
+        document.querySelectorAll("#sheet-fields [name]").forEach(input => {
+          const value = input.type === "number" ? Number(input.value) : input.value.trim();
+          if (input.name === "climb" && input.value === "") player.climb = null;
+          else player[input.name] = value;
+        });
+        if (!/^([A-L])([1-8])$/.test(player.coordinate)) player.coordinate = "A1";
+        persist();
+        document.getElementById("sheet-dialog").close();
+        renderAll();
+      });
+
+      document.getElementById("portrait-upload-button").addEventListener("click", () => document.getElementById("portrait-upload").click());
+      document.getElementById("portrait-upload").addEventListener("change", event => {
+        const file = event.target.files[0];
+        if (!file) return;
+        resizeImage(file, 160, 160, dataUrl => {
+          const player = state.players.find(item => item.id === editingPlayerId);
+          if (player) player.portrait = dataUrl;
+          persist();
+          renderAll();
+        });
+      });
+
+      function resizeImage(file, width, height, callback) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const image = new Image();
+          image.onload = () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            const sourceSize = Math.min(image.width, image.height);
+            const sx = (image.width - sourceSize) / 2;
+            const sy = (image.height - sourceSize) / 2;
+            ctx.drawImage(image, sx, sy, sourceSize, sourceSize, 0, 0, width, height);
+            callback(canvas.toDataURL("image/webp", .82));
+          };
+          image.onerror = () => showError("Gambar tidak dapat dibaca.");
+          image.src = reader.result;
+        };
+        reader.onerror = () => showError("File gambar tidak dapat dibaca.");
+        reader.readAsDataURL(file);
+      }
+
+      document.getElementById("dice-buttons").addEventListener("click", event => {
+        const button = event.target.closest("[data-die]");
+        if (!button || state.diceQueue.length >= 12) return;
+        state.diceQueue.push(button.dataset.die);
+        if (state.diceQueue.length !== 1 || state.diceQueue[0] !== "d20") state.diceMode = "none";
+        persist();
+        renderDice();
+      });
+
+      document.querySelectorAll("[data-mode]").forEach(button => {
+        button.addEventListener("click", () => {
+          const exactlyOneD20 = state.diceQueue.length === 1 && state.diceQueue[0] === "d20";
+          state.diceMode = exactlyOneD20 ? button.dataset.mode : "none";
+          if (!exactlyOneD20 && button.dataset.mode !== "none") addLog("Mode Advantage/Disadvantage diabaikan: antrean bukan tepat 1d20.");
+          persist();
+          renderDice();
+        });
+      });
+
+      document.getElementById("dice-modifier").addEventListener("change", event => {
+        state.diceModifier = Number(event.target.value) || 0;
+        persist();
+        renderDice();
+      });
+
+      document.getElementById("clear-dice").addEventListener("click", () => {
+        state.diceQueue = [];
+        state.diceMode = "none";
+        persist();
+        renderDice();
+      });
+
+      document.getElementById("roll-dice").addEventListener("click", () => {
+        if (!state.diceQueue.length) return;
+        const rollButton = document.getElementById("roll-dice");
+        rollButton.disabled = true;
+        setTimeout(() => {
+          let rolls = [];
+          state.diceQueue.forEach(die => {
+            const sides = die === "d100" ? 100 : Number(die.slice(1));
+            rolls.push({ die, value: Math.floor(Math.random() * sides) + 1 });
+          });
+          if (rolls.length === 1 && rolls[0].die === "d20" && state.diceMode !== "none") {
+            const second = Math.floor(Math.random() * 20) + 1;
+            const chosen = state.diceMode === "advantage" ? Math.max(rolls[0].value, second) : Math.min(rolls[0].value, second);
+            rolls = [{ die: "d20", value: chosen, detail: "Hasil: " + rolls[0].value + " / " + second }];
+          }
+          const total = rolls.reduce((sum, roll) => sum + roll.value, 0) + state.diceModifier;
+          const detail = rolls.map(roll => roll.detail || roll.die + "=" + roll.value).join(", ");
+          let highlight = "";
+          if (rolls.length === 1 && rolls[0].die === "d20" && rolls[0].value === 20) highlight = " - Nat 20";
+          if (rolls.length === 1 && rolls[0].die === "d20" && rolls[0].value === 1) highlight = " - Nat 1";
+          addLog("Lempar " + detail + " | Total " + total + highlight);
+          state.diceQueue = [];
+          state.diceMode = "none";
+          state.diceModifier = 0;
+          persist();
+          renderDice();
+          rollButton.disabled = false;
+        }, 650);
+      });
+
+      document.getElementById("active-player").addEventListener("change", event => {
+        state.activePlayerId = event.target.value;
+        persist();
+        renderAll();
+      });
+
+      document.getElementById("add-action").addEventListener("click", () => {
+        const input = document.getElementById("action-input");
+        const player = state.players.find(item => item.id === state.activePlayerId);
+        const action = input.value.trim();
+        if (!action) return;
+        addLog((player ? player.name : "Player") + ": " + action);
+        input.value = "";
+      });
+      document.getElementById("action-input").addEventListener("keydown", event => {
+        if (event.key === "Enter") document.getElementById("add-action").click();
+      });
+
+      document.getElementById("add-npc").addEventListener("click", () => {
+        const name = prompt("Nama NPC:");
+        if (!name?.trim()) return;
+        const npc = {
+          id: "npc-" + Date.now(),
+          name: name.trim(),
+          coordinate: "H4",
+          discovered: false,
+          disposition: 0,
+          portrait: null
+        };
+        state.npcs.push(npc);
+        state.activeNpcId = npc.id;
+        persist();
+        renderAll();
+      });
+
+      document.getElementById("npc-list").addEventListener("click", event => {
+        const activeButton = event.target.closest("[data-npc-active]");
+        if (activeButton) {
+          state.activeNpcId = activeButton.dataset.npcActive;
+          persist();
+          renderAll();
+          return;
+        }
+        const button = event.target.closest("[data-npc-action]");
+        if (!button) return;
+        const npc = state.npcs.find(item => item.id === button.dataset.npcId);
+        if (!npc) return;
+        if (button.dataset.npcAction === "toggle") npc.discovered = !npc.discovered;
+        if (button.dataset.npcAction === "delete") {
+          state.npcs = state.npcs.filter(item => item.id !== npc.id);
+          if (state.activeNpcId === npc.id) state.activeNpcId = null;
+        }
+        persist();
+        renderAll();
+      });
+
+      document.getElementById("blur-toggle").addEventListener("click", () => {
+        state.blurred = !state.blurred;
+        persist();
+        renderAll();
+      });
+
+      document.getElementById("grid-toggle").addEventListener("click", () => {
+        state.gridVisible = !state.gridVisible;
+        persist();
+        renderAll();
+      });
+
+      document.getElementById("opacity-slider").addEventListener("input", event => {
+        state.mapOpacity = Number(event.target.value);
+        document.getElementById("map-image").style.opacity = String(state.mapOpacity / 100);
+        persist();
+      });
+
+      document.getElementById("map-upload-button").addEventListener("click", () => document.getElementById("map-upload").click());
+      document.getElementById("map-upload").addEventListener("change", event => {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.mapImage = reader.result;
+          persist();
+          renderAll();
+        };
+        reader.onerror = () => showError("Peta tidak dapat dibaca.");
+        reader.readAsDataURL(file);
+      });
+
+      document.getElementById("save-button").addEventListener("click", () => {
+        persist();
+        showError("State tersimpan.");
+      });
+
+      document.getElementById("reset-button").addEventListener("click", () => {
+        if (!confirm("Reset simulasi ke checkpoint awal? Potret dan definisi NPC buatan tetap dipertahankan.")) return;
+        const checkpoint = state.checkpoint;
+        state.players.forEach(player => {
+          player.coordinate = checkpoint.playerPositions[player.id] || "A1";
+          const hp = checkpoint.playerHp[player.id];
+          if (hp) {
+            player.hp = hp.hp;
+            player.tempHp = hp.tempHp;
+          }
+        });
+        state.npcs.forEach(npc => {
+          npc.coordinate = checkpoint.npcPositions[npc.id] || npc.coordinate;
+          npc.discovered = checkpoint.npcDiscovered[npc.id] ?? false;
+          npc.disposition = checkpoint.npcDisposition[npc.id] ?? 0;
+        });
+        persist();
+        renderAll();
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1075 @@
+import { useEffect, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import './App.css'
+
+import { supabase, supabaseConfigured, supabasePublishableKey } from './lib/supabase'
+
+type RoomResult = {
+  room_id: string
+  room_code: string
+}
+
+type RoomState = {
+  tokens?: Record<string, { x: number; y: number }>
+  [key: string]: unknown
+}
+
+type RoomRecord = {
+  id: string
+  campaign_id: string
+  owner_id: string
+  name: string
+  room_code: string
+  state: RoomState
+  map_name: string
+  status: string
+  revision: number
+}
+
+type RoomMember = {
+  user_id: string
+  role: string
+  display_name: string
+}
+
+type CharacterSheet = {
+  name: string
+  className: string
+  level: number
+  species: string
+  hp: number
+  maxHp: number
+  tempHp: number
+  ac: number
+  initiative: number
+  speed: number
+  passivePerception: number
+}
+
+type CharacterRecord = {
+  id: string
+  owner_id: string
+  name: string
+  sheet: CharacterSheet
+}
+
+type CampaignEvent = {
+  id: string
+  event_type: string
+  payload: Record<string, unknown>
+  created_at: string
+}
+
+type CampaignSnapshot = {
+  id: string
+  revision: number
+  kind: 'manual' | 'round' | 'encounter'
+  created_at: string
+}
+
+type CampaignRun = {
+  id: string
+  status: 'active' | 'ended' | 'wiped'
+  floor_number: number
+  floor_template_id: string
+  floor_seed: string
+  temporary_inventory: unknown[]
+  temporary_buffs: unknown[]
+  meta_payout: number
+}
+
+type WipeProposal = {
+  id: string
+  reason: string
+  status: 'pending' | 'confirmed' | 'cancelled'
+}
+
+type HubUpgrade = {
+  id: string
+  name: string
+  description: string
+  cost: number
+}
+
+type RunFloorState = {
+  floor_template_id: string
+  gimmick_id: string | null
+  enemy_ids: string[]
+  reward_ids: string[]
+  shop_offer_ids: string[]
+  encounter_status: 'ready' | 'active' | 'cleared'
+  state: Record<string, unknown>
+}
+
+function App() {
+  const [displayName, setDisplayName] = useState('')
+  const [userId, setUserId] = useState<string | null>(null)
+  const [authMessage, setAuthMessage] = useState('')
+  const [campaignName, setCampaignName] = useState('Campaign Grahang')
+  const [roomName, setRoomName] = useState('Gudang Pelabuhan')
+  const [roomCode, setRoomCode] = useState('')
+  const [roomResult, setRoomResult] = useState<RoomResult | null>(null)
+  const [roomRecord, setRoomRecord] = useState<RoomRecord | null>(null)
+  const [roomMembers, setRoomMembers] = useState<RoomMember[]>([])
+  const [characters, setCharacters] = useState<CharacterRecord[]>([])
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [sheet, setSheet] = useState<CharacterSheet>({
+    name: '',
+    className: 'Fighter',
+    level: 1,
+    species: 'Human',
+    hp: 10,
+    maxHp: 10,
+    tempHp: 0,
+    ac: 10,
+    initiative: 0,
+    speed: 30,
+    passivePerception: 10,
+  })
+  const [diceQueue, setDiceQueue] = useState<string[]>([])
+  const [diceMode, setDiceMode] = useState<'normal' | 'advantage' | 'disadvantage'>('normal')
+  const [diceModifier, setDiceModifier] = useState(0)
+  const [roundEvents, setRoundEvents] = useState<CampaignEvent[]>([])
+  const [aiAction, setAiAction] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiMessage, setAiMessage] = useState('')
+  const [snapshots, setSnapshots] = useState<CampaignSnapshot[]>([])
+  const [activeRun, setActiveRun] = useState<CampaignRun | null>(null)
+  const [metaCurrency, setMetaCurrency] = useState({ balance: 0, lifetime_earned: 0 })
+  const [wipeProposals, setWipeProposals] = useState<WipeProposal[]>([])
+  const [runFloorState, setRunFloorState] = useState<RunFloorState | null>(null)
+  const [hubUpgrades, setHubUpgrades] = useState<HubUpgrade[]>([])
+  const [purchasedHubUpgrades, setPurchasedHubUpgrades] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!supabase) return
+
+    supabase.auth.getSession().then(({ data }) => {
+      setUserId(data.session?.user.id ?? null)
+    })
+
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUserId(session?.user.id ?? null)
+    })
+
+    return () => data.subscription.unsubscribe()
+  }, [])
+
+  async function enterGuest(event: FormEvent) {
+    event.preventDefault()
+    if (!supabase) return
+
+    setBusy(true)
+    setAuthMessage('')
+    const { data, error } = await supabase.auth.signInAnonymously({
+      options: {
+        data: { display_name: displayName.trim() },
+      },
+    })
+    if (!error) {
+      setUserId(data.user?.id ?? null)
+    } else {
+      setAuthMessage(error.message)
+    }
+    setBusy(false)
+  }
+
+  async function signOut() {
+    if (!supabase) return
+    await supabase.auth.signOut()
+    setRoomResult(null)
+    setRoomRecord(null)
+    setRoomMembers([])
+  }
+
+  async function createRoom(event: FormEvent) {
+    event.preventDefault()
+    if (!supabase) return
+
+    setBusy(true)
+    setAuthMessage('')
+    const { data, error } = await supabase.rpc('create_campaign_room', {
+      p_campaign_name: campaignName,
+      p_room_name: roomName,
+    })
+    if (error) {
+      setAuthMessage(error.message)
+      setBusy(false)
+      return
+    }
+
+    const result = Array.isArray(data) ? data[0] : data
+    setRoomResult(result as RoomResult)
+    setBusy(false)
+  }
+
+  async function joinRoom(event: FormEvent) {
+    event.preventDefault()
+    if (!supabase) return
+
+    setBusy(true)
+    setAuthMessage('')
+    const { data, error } = await supabase.rpc('join_room_by_code', {
+      p_room_code: roomCode.trim(),
+    })
+    if (error) {
+      setAuthMessage(error.message)
+      setBusy(false)
+      return
+    }
+
+    setRoomResult({ room_id: String(data), room_code: roomCode.trim().toUpperCase() })
+    setBusy(false)
+  }
+
+  useEffect(() => {
+    if (!supabase || !roomResult) {
+      return
+    }
+
+    const roomId = roomResult.room_id
+    let channel: ReturnType<typeof supabase.channel> | null = null
+
+    async function loadRoom() {
+      if (!supabase) return
+      const { data, error } = await supabase
+        .from('rooms')
+        .select('id,campaign_id,owner_id,name,room_code,state,map_name,status,revision')
+        .eq('id', roomId)
+        .single()
+
+      if (!error && data) {
+        setRoomRecord(data as unknown as RoomRecord)
+        setRoomName(data.name)
+      }
+    }
+
+    async function loadMembers() {
+      if (!supabase) return
+      const { data: members, error: membersError } = await supabase
+        .from('room_members')
+        .select('user_id,role')
+        .eq('room_id', roomId)
+        .is('left_at', null)
+
+      if (membersError || !members) {
+        setRoomMembers([])
+        return
+      }
+
+      const userIds = members.map((member) => member.user_id)
+      if (userIds.length === 0) {
+        setRoomMembers([])
+        return
+      }
+
+      const { data: profiles } = await supabase
+        .from('profiles')
+        .select('id,display_name')
+        .in('id', userIds)
+
+      const names = new Map(
+        (profiles ?? []).map((profile) => [profile.id, profile.display_name]),
+      )
+
+      setRoomMembers(
+        members.map((member) => ({
+          user_id: member.user_id,
+          role: member.role,
+          display_name: names.get(member.user_id) || 'Player',
+        })),
+      )
+    }
+
+    async function loadCharacters() {
+      if (!supabase) return
+      const { data, error } = await supabase
+        .from('characters')
+        .select('id,owner_id,name,sheet')
+        .eq('room_id', roomId)
+
+      if (!error) setCharacters((data ?? []) as CharacterRecord[])
+    }
+
+    async function loadEvents() {
+      if (!supabase) return
+      const { data, error } = await supabase
+        .from('campaign_events')
+        .select('id,event_type,payload,created_at')
+        .eq('room_id', roomId)
+        .order('created_at', { ascending: false })
+        .limit(30)
+
+      if (!error) setRoundEvents((data ?? []) as CampaignEvent[])
+    }
+
+    async function loadSnapshots() {
+      if (!supabase) return
+      const { data, error } = await supabase
+        .from('campaign_snapshots')
+        .select('id,revision,kind,created_at')
+        .eq('room_id', roomId)
+        .order('created_at', { ascending: false })
+        .limit(20)
+
+      if (!error) setSnapshots((data ?? []) as CampaignSnapshot[])
+    }
+
+    async function loadRoguelite() {
+      if (!supabase) return
+
+      const [{ data: campaign }, { data: run }] = await Promise.all([
+          supabase
+            .from('rooms')
+            .select('campaign_id')
+            .eq('id', roomId)
+            .single(),
+          supabase
+            .from('campaign_runs')
+            .select('id,status,floor_number,floor_template_id,floor_seed,temporary_inventory,temporary_buffs,meta_payout')
+            .eq('room_id', roomId)
+            .eq('status', 'active')
+            .order('started_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        ])
+
+      setActiveRun((run ?? null) as CampaignRun | null)
+
+      if (run) {
+        const { data: floorState } = await supabase
+          .from('run_floor_state')
+          .select('floor_template_id,gimmick_id,enemy_ids,reward_ids,shop_offer_ids,encounter_status,state')
+          .eq('run_id', run.id)
+          .maybeSingle()
+        setRunFloorState((floorState ?? null) as RunFloorState | null)
+      } else {
+        setRunFloorState(null)
+      }
+
+      if (campaign) {
+        const [
+          { data: campaignCurrency },
+          { data: campaignProposals },
+          { data: hubCatalog },
+          { data: ownedHubUpgrades },
+        ] = await Promise.all([
+          supabase
+            .from('party_meta_currency')
+            .select('balance,lifetime_earned')
+            .eq('campaign_id', campaign.campaign_id)
+            .maybeSingle(),
+          supabase
+            .from('wipe_proposals')
+            .select('id,reason,status')
+            .eq('campaign_id', campaign.campaign_id)
+            .eq('status', 'pending')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('hub_upgrade_definitions')
+            .select('id,name,description,cost')
+            .eq('enabled', true),
+          supabase
+            .from('party_hub_upgrades')
+            .select('upgrade_id')
+            .eq('campaign_id', campaign.campaign_id),
+        ])
+        setMetaCurrency((campaignCurrency ?? { balance: 0, lifetime_earned: 0 }) as { balance: number; lifetime_earned: number })
+        setWipeProposals((campaignProposals ?? []) as WipeProposal[])
+        setHubUpgrades((hubCatalog ?? []) as HubUpgrade[])
+        setPurchasedHubUpgrades((ownedHubUpgrades ?? []).map((item) => item.upgrade_id))
+      }
+    }
+
+    void loadRoom()
+    void loadMembers()
+    void loadCharacters()
+    void loadEvents()
+    void loadSnapshots()
+    void loadRoguelite()
+
+    channel = supabase
+      .channel(`room-${roomId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` },
+        () => void loadRoom(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'room_members', filter: `room_id=eq.${roomId}` },
+        () => void loadMembers(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'characters', filter: `room_id=eq.${roomId}` },
+        () => void loadCharacters(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'campaign_events', filter: `room_id=eq.${roomId}` },
+        () => void loadEvents(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'campaign_snapshots', filter: `room_id=eq.${roomId}` },
+        () => void loadSnapshots(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'campaign_runs' },
+        () => void loadRoguelite(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'party_meta_currency' },
+        () => void loadRoguelite(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'wipe_proposals' },
+        () => void loadRoguelite(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'run_floor_state' },
+        () => void loadRoguelite(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'party_hub_upgrades' },
+        () => void loadRoguelite(),
+      )
+      .subscribe()
+
+    return () => {
+      if (channel) void supabase?.removeChannel(channel)
+    }
+  }, [roomResult])
+
+  async function moveToken(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!supabase || !roomResult || !userId) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = Math.max(0, Math.min(11, Math.floor(((event.clientX - rect.left) / rect.width) * 12)))
+    const y = Math.max(0, Math.min(7, Math.floor(((event.clientY - rect.top) / rect.height) * 8)))
+
+    const { error } = await supabase.rpc('update_room_token', {
+      p_room_id: roomResult.room_id,
+      p_x: x,
+      p_y: y,
+    })
+    if (error) setAuthMessage(error.message)
+  }
+
+  function openSheet(member: RoomMember) {
+    if (member.user_id !== userId) return
+    const character = characters.find((item) => item.owner_id === member.user_id)
+    setSheet(character?.sheet ?? {
+      name: member.display_name,
+      className: 'Fighter',
+      level: 1,
+      species: 'Human',
+      hp: 10,
+      maxHp: 10,
+      tempHp: 0,
+      ac: 10,
+      initiative: 0,
+      speed: 30,
+      passivePerception: 10,
+    })
+    setSheetOpen(true)
+  }
+
+  async function saveSheet(event: FormEvent) {
+    event.preventDefault()
+    if (!supabase || !roomResult) return
+
+    setBusy(true)
+    const { error } = await supabase.rpc('upsert_room_character', {
+      p_room_id: roomResult.room_id,
+      p_name: sheet.name,
+      p_class_name: sheet.className,
+      p_level: sheet.level,
+      p_species: sheet.species,
+      p_hp: sheet.hp,
+      p_max_hp: sheet.maxHp,
+      p_temp_hp: sheet.tempHp,
+      p_ac: sheet.ac,
+      p_initiative: sheet.initiative,
+      p_speed: sheet.speed,
+      p_passive_perception: sheet.passivePerception,
+    })
+    if (error) setAuthMessage(error.message)
+    else setSheetOpen(false)
+    setBusy(false)
+  }
+
+  function updateSheetField<K extends keyof CharacterSheet>(field: K, value: CharacterSheet[K]) {
+    setSheet((current) => ({ ...current, [field]: value }))
+  }
+
+  function addDie(die: string) {
+    if (diceQueue.length >= 12) return
+    const next = [...diceQueue, die]
+    setDiceQueue(next)
+    if (next.length !== 1 || next[0] !== 'd20') setDiceMode('normal')
+  }
+
+  async function rollDice() {
+    if (!supabase || !roomResult || diceQueue.length === 0) return
+    setBusy(true)
+    const exactlyOneD20 = diceQueue.length === 1 && diceQueue[0] === 'd20'
+    const { data, error } = await supabase.rpc('roll_room_dice', {
+      p_room_id: roomResult.room_id,
+      p_dice: diceQueue,
+      p_modifier: diceModifier,
+      p_mode: exactlyOneD20 ? diceMode : 'normal',
+    })
+    if (error) setAuthMessage(error.message)
+    else {
+      setDiceQueue([])
+      setDiceModifier(0)
+      setDiceMode('normal')
+      setAuthMessage(`Total lemparan: ${String(data)}`)
+    }
+    setBusy(false)
+  }
+
+  async function changeHp(characterOwnerId: string, amount: number) {
+    if (!supabase || !roomResult || characterOwnerId !== userId) return
+    setBusy(true)
+    const { error } = await supabase.rpc('change_room_character_hp', {
+      p_room_id: roomResult.room_id,
+      p_hp_change: amount,
+      p_temporary_change: 0,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function runAiDmTurn(event: FormEvent) {
+    event.preventDefault()
+    if (!supabase || !roomResult) return
+    const action = aiAction.trim()
+    if (!action) return
+
+    setAiBusy(true)
+    setAiMessage('')
+    const { data: sessionData } = await supabase.auth.getSession()
+    const accessToken = sessionData.session?.access_token
+    if (!accessToken) {
+      setAiMessage('Sesi login sudah berakhir.')
+      setAiBusy(false)
+      return
+    }
+
+    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+    const response = await fetch(`${supabaseUrl}/functions/v1/ai-dm-turn`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: supabasePublishableKey,
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ room_id: roomResult.room_id, action }),
+    })
+    const data = await response.json().catch(() => ({ error: 'Respons AI-DM tidak valid.' }))
+    if (!response.ok) setAiMessage(String(data.error || 'AI-DM gagal menjalankan giliran.'))
+    else {
+      setAiMessage(String(data.narration || 'AI-DM selesai menjalankan giliran.'))
+      setAiAction('')
+    }
+    setAiBusy(false)
+  }
+
+  async function createCheckpoint(kind: 'manual' | 'round' | 'encounter') {
+    if (!supabase || !roomResult) return
+    setBusy(true)
+    const { error } = await supabase.rpc('create_room_checkpoint', {
+      p_room_id: roomResult.room_id,
+      p_kind: kind,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function restoreCheckpoint(snapshotId: string) {
+    if (!supabase) return
+    if (!window.confirm('Restore checkpoint ini? Perubahan setelah snapshot akan diganti.')) return
+    setBusy(true)
+    const { error } = await supabase.rpc('restore_room_checkpoint', {
+      p_snapshot_id: snapshotId,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function startRogueliteRun() {
+    if (!supabase || !roomResult) return
+    setBusy(true)
+    const { error } = await supabase.rpc('start_roguelite_run', {
+      p_room_id: roomResult.room_id,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function clearRogueliteFloor() {
+    if (!supabase || !activeRun) return
+    setBusy(true)
+    const { error } = await supabase.rpc('clear_roguelite_floor', {
+      p_run_id: activeRun.id,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function proposeWipe() {
+    if (!supabase || !activeRun) return
+    setBusy(true)
+    const reason = 'AI-DM mendeteksi party wipe. Rewind diegetik menuju Floor 1.'
+    const { error } = await supabase.rpc('propose_roguelite_wipe', {
+      p_run_id: activeRun.id,
+      p_reason: reason,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function confirmWipe(proposalId: string) {
+    if (!supabase) return
+    if (!window.confirm('Konfirmasi wipe? Run dan temporary inventory akan reset ke Floor 1.')) return
+    setBusy(true)
+    const { error } = await supabase.rpc('confirm_roguelite_wipe', {
+      p_proposal_id: proposalId,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function collectLoot(lootId: string, source: 'reward' | 'shop') {
+    if (!supabase || !activeRun) return
+    setBusy(true)
+    const { error } = await supabase.rpc('collect_run_loot', {
+      p_run_id: activeRun.id,
+      p_loot_id: lootId,
+      p_source: source,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  async function purchaseHubUpgrade(upgradeId: string) {
+    if (!supabase || !roomRecord) return
+    setBusy(true)
+    const { error } = await supabase.rpc('purchase_hub_upgrade', {
+      p_campaign_id: roomRecord.campaign_id,
+      p_upgrade_id: upgradeId,
+    })
+    if (error) setAuthMessage(error.message)
+    setBusy(false)
+  }
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">G</span>
+          <div>
+            <strong>Grahang</strong>
+            <span>Campaign Room</span>
+          </div>
+        </div>
+        {userId ? (
+          <button className="secondary-button" type="button" onClick={signOut}>Keluar</button>
+        ) : null}
+      </header>
+
+      {!supabaseConfigured || !supabase ? (
+        <section className="room-panel">
+          <h1>Konfigurasi belum lengkap</h1>
+          <p>Isi `VITE_SUPABASE_URL` dan `VITE_SUPABASE_PUBLISHABLE_KEY` pada `.env`.</p>
+        </section>
+      ) : !userId ? (
+        <section className="auth-layout">
+          <div className="auth-intro">
+            <span className="eyebrow">AI-Dungeon Master</span>
+            <h1>Masuk ke campaign multiplayer</h1>
+            <p>Tidak perlu email. Masukkan nama dan gunakan room code.</p>
+          </div>
+
+          <div className="auth-card">
+            <h2>Masuk sebagai player</h2>
+            <form onSubmit={enterGuest}>
+              <label>
+                Nama tampilan
+                <input
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  placeholder="Nama player"
+                  autoComplete="name"
+                  required
+                />
+              </label>
+              <button className="primary-button" type="submit" disabled={busy}>Masuk ke Grahang</button>
+            </form>
+            {authMessage ? <p className="form-message" role="status">{authMessage}</p> : null}
+          </div>
+        </section>
+      ) : (
+        <section className="campaign-grid" aria-label="Ruangan campaign">
+          <article className="map-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">Campaign aktif</span>
+                <h1>{roomResult ? roomName : 'Gudang Pelabuhan'}</h1>
+              </div>
+              <span className="status">
+                <i /> {roomResult ? `${roomMembers.length} player${roomMembers.length === 1 ? '' : 's'} joined` : 'AI-DM standby'}
+              </span>
+            </div>
+
+            <div
+              className="board"
+              aria-label="Peta taktikal 12 kali 8"
+              onClick={roomResult ? moveToken : undefined}
+            >
+              <span className="board-label">12 × 8 · 1 kotak = 5 ft</span>
+              {roomMembers.map((member, index) => {
+                const token = roomRecord?.state?.tokens?.[member.user_id]
+                const x = token?.x ?? index % 12
+                const y = token?.y ?? Math.floor(index / 12)
+                const initials = member.display_name
+                  .split(' ')
+                  .map((part) => part[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase()
+
+                return (
+                  <button
+                    className={`token pc${member.user_id === userId ? ' active' : ''}`}
+                    type="button"
+                    key={member.user_id}
+                    aria-label={member.display_name}
+                    style={{
+                      left: `${((x + 0.5) / 12) * 100}%`,
+                      top: `${((y + 0.5) / 8) * 100}%`,
+                    }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {initials}
+                  </button>
+                )
+              })}
+              <button className="token npc" type="button" aria-label="Penjaga tersembunyi">N</button>
+            </div>
+
+            <div className="player-strip" aria-label="Player aktif">
+              {roomMembers.map((member) => {
+                const character = characters.find((item) => item.owner_id === member.user_id)
+                const stats = character?.sheet
+                const initials = member.display_name
+                  .split(' ')
+                  .map((part) => part[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase()
+
+                return (
+                  <div
+                    className={`player-card${member.user_id === userId ? ' active' : ''}`}
+                    key={member.user_id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openSheet(member)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') openSheet(member)
+                    }}
+                  >
+                    <span className="avatar">{initials}</span>
+                    <span>
+                      <strong>{stats?.name || member.display_name}</strong>
+                      <small>
+                        {stats
+                          ? `${stats.className} ${stats.level} · HP ${stats.hp}/${stats.maxHp} · AC ${stats.ac}`
+                          : `${member.role === 'host' ? 'Host · ' : ''}Buat character`}
+                      </small>
+                    </span>
+                    {member.user_id === userId && stats ? (
+                      <span className="card-hp-controls">
+                        <button type="button" disabled={busy} onClick={(event) => { event.stopPropagation(); void changeHp(member.user_id, -1) }}>- HP</button>
+                        <button type="button" disabled={busy} onClick={(event) => { event.stopPropagation(); void changeHp(member.user_id, 1) }}>+ HP</button>
+                      </span>
+                    ) : null}
+                  </div>
+                )
+              })}
+            </div>
+          </article>
+
+          <aside className="command-panel" aria-label="Panel AI-DM">
+            <div className="round-heading">
+              <div>
+                <span className="eyebrow">Round 1</span>
+                <h2>{roomResult ? 'Room siap' : 'Buat atau gabung room'}</h2>
+              </div>
+              <button className="icon-button" type="button" aria-label="Pause AI-DM">II</button>
+            </div>
+
+            {roomResult ? (
+              <section className="room-panel roguelite-panel" aria-labelledby="roguelite-title">
+                <div className="roguelite-heading">
+                  <div>
+                    <span className="eyebrow">Roguelite run</span>
+                    <h3 id="roguelite-title">
+                      {activeRun ? `${activeRun.floor_template_id} · Floor ${activeRun.floor_number}` : 'Belum ada run'}
+                    </h3>
+                  </div>
+                  <strong>{metaCurrency.balance} shard</strong>
+                </div>
+
+                {roomRecord?.owner_id === userId ? (
+                  <div className="checkpoint-actions">
+                    {!activeRun ? (
+                      <button type="button" disabled={busy} onClick={() => void startRogueliteRun()}>Mulai run</button>
+                    ) : (
+                      <button type="button" disabled={busy} onClick={() => void clearRogueliteFloor()}>Clear floor</button>
+                    )}
+                    {activeRun ? (
+                      <button type="button" disabled={busy} onClick={() => void proposeWipe()}>Simulasi wipe</button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {wipeProposals.map((proposal) => (
+                  <button
+                    type="button"
+                    className="snapshot-button wipe-proposal"
+                    key={proposal.id}
+                    disabled={busy || roomRecord?.owner_id !== userId}
+                    onClick={() => void confirmWipe(proposal.id)}
+                  >
+                    <strong>AI-DM wipe proposal</strong>
+                    <span>{proposal.reason}</span>
+                    {roomRecord?.owner_id === userId ? <span>Konfirmasi host</span> : null}
+                  </button>
+                ))}
+
+                {runFloorState ? (
+                  <div className="floor-state">
+                    <strong>{runFloorState.floor_template_id}</strong>
+                    {runFloorState.gimmick_id ? <span>Gimmick: {runFloorState.gimmick_id}</span> : null}
+                    {runFloorState.enemy_ids.length ? <span>Musuh: {runFloorState.enemy_ids.join(', ')}</span> : null}
+                    {runFloorState.reward_ids.length ? (
+                      <div className="loot-actions">
+                        {runFloorState.reward_ids.map((lootId) => (
+                          <button type="button" key={lootId} disabled={busy} onClick={() => void collectLoot(lootId, 'reward')}>
+                            Ambil {lootId}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    {runFloorState.shop_offer_ids.length ? (
+                      <div className="loot-actions">
+                        {runFloorState.shop_offer_ids.map((lootId) => (
+                          <button type="button" key={lootId} disabled={busy || metaCurrency.balance < 1} onClick={() => void collectLoot(lootId, 'shop')}>
+                            Beli {lootId} · 1 shard
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    {activeRun && activeRun.temporary_inventory.length ? (
+                      <span>Inventory: {activeRun.temporary_inventory.join(', ')}</span>
+                    ) : (
+                      <span>Inventory: kosong</span>
+                    )}
+                  </div>
+                ) : null}
+
+                {hubUpgrades.map((upgrade) => (
+                  <button
+                    type="button"
+                    className="snapshot-button hub-upgrade"
+                    key={upgrade.id}
+                    disabled={
+                      busy ||
+                      purchasedHubUpgrades.includes(upgrade.id) ||
+                      metaCurrency.balance < upgrade.cost ||
+                      roomRecord?.owner_id !== userId
+                    }
+                    onClick={() => void purchaseHubUpgrade(upgrade.id)}
+                  >
+                    <strong>{upgrade.name}</strong>
+                    <span>{upgrade.description}</span>
+                    <span>{purchasedHubUpgrades.includes(upgrade.id) ? 'Sudah dibeli' : `${upgrade.cost} shard`}</span>
+                  </button>
+                ))}
+              </section>
+            ) : null}
+
+            {roomResult ? (
+              <section className="dice-panel" aria-labelledby="dice-title">
+                <div className="dice-heading">
+                  <h3 id="dice-title">Dice tray</h3>
+                  <span>{diceQueue.length}/12</span>
+                </div>
+                <div className="dice-grid">
+                  {['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100'].map((die) => (
+                    <button type="button" key={die} disabled={diceQueue.length >= 12} onClick={() => addDie(die)}>{die}</button>
+                  ))}
+                </div>
+                <div className="dice-modes">
+                  {(['normal', 'advantage', 'disadvantage'] as const).map((mode) => (
+                    <button
+                      type="button"
+                      className={diceMode === mode ? 'selected' : ''}
+                      disabled={!(diceQueue.length === 1 && diceQueue[0] === 'd20') && mode !== 'normal'}
+                      onClick={() => setDiceMode(mode)}
+                      key={mode}
+                    >
+                      {mode === 'normal' ? 'Normal' : mode === 'advantage' ? 'Advantage' : 'Disadvantage'}
+                    </button>
+                  ))}
+                </div>
+                <label className="modifier-label">
+                  Modifier
+                  <input type="number" value={diceModifier} onChange={(event) => setDiceModifier(Number(event.target.value) || 0)} />
+                </label>
+                <div className="queue">
+                  Antrean: {diceQueue.length ? diceQueue.join(' + ') : 'kosong'}{diceModifier ? ` ${diceModifier > 0 ? '+' : ''}${diceModifier}` : ''}
+                </div>
+                <div className="dice-actions">
+                  <button type="button" onClick={() => { setDiceQueue([]); setDiceMode('normal'); setDiceModifier(0) }}>Hapus</button>
+                  <button type="button" className="primary-button" disabled={busy || diceQueue.length === 0} onClick={() => void rollDice()}>Lempar</button>
+                </div>
+              </section>
+            ) : null}
+
+            {roomResult ? (
+              <form className="room-panel ai-action-panel" onSubmit={runAiDmTurn}>
+                <h3>Aksi ke AI-DM</h3>
+                <label>
+                  Deskripsi aksi
+                  <textarea
+                    value={aiAction}
+                    onChange={(event) => setAiAction(event.target.value)}
+                    placeholder="Aku mendekati pintu dan menyelidiki jejak..."
+                    required
+                  />
+                </label>
+                <button className="primary-button" type="submit" disabled={aiBusy || !aiAction.trim()}>
+                  {aiBusy ? 'AI-DM sedang berjalan...' : 'Resolve action'}
+                </button>
+                {aiMessage ? <p className="ai-message" role="status">{aiMessage}</p> : null}
+              </form>
+            ) : null}
+
+            {roomResult && roomRecord?.owner_id === userId ? (
+              <section className="room-panel checkpoint-panel" aria-labelledby="checkpoint-title">
+                <h3 id="checkpoint-title">Checkpoint & Rollback</h3>
+                <div className="checkpoint-actions">
+                  <button type="button" disabled={busy} onClick={() => void createCheckpoint('manual')}>Manual</button>
+                  <button type="button" disabled={busy} onClick={() => void createCheckpoint('round')}>Round</button>
+                  <button type="button" disabled={busy} onClick={() => void createCheckpoint('encounter')}>Encounter</button>
+                </div>
+                {snapshots.length === 0 ? (
+                  <p>Belum ada checkpoint.</p>
+                ) : (
+                  <div className="snapshot-list">
+                    {snapshots.map((snapshot) => (
+                      <button
+                        type="button"
+                        className="snapshot-button"
+                        key={snapshot.id}
+                        disabled={busy}
+                        onClick={() => void restoreCheckpoint(snapshot.id)}
+                      >
+                        <strong>{snapshot.kind}</strong>
+                        <span>Revision {snapshot.revision} · {new Date(snapshot.created_at).toLocaleTimeString('id-ID')}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : null}
+
+            <form className="room-panel" onSubmit={createRoom}>
+              <h3>Campaign baru</h3>
+              <label>Nama campaign<input value={campaignName} onChange={(event) => setCampaignName(event.target.value)} required /></label>
+              <label>Nama room<input value={roomName} onChange={(event) => setRoomName(event.target.value)} required /></label>
+              <button className="primary-button" type="submit" disabled={busy}>Buat room</button>
+            </form>
+
+            <form className="room-panel" onSubmit={joinRoom}>
+              <h3>Gabung room</h3>
+              <label>Room code<input value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase())} maxLength={8} required /></label>
+              <button className="secondary-button" type="submit" disabled={busy}>Gabung</button>
+            </form>
+
+            {roomResult ? (
+              <section className="log-panel">
+                <h3>Room aktif</h3>
+                <p>Room ID: {roomResult.room_id}</p>
+                <p>Room code: <strong>{roomResult.room_code}</strong></p>
+              </section>
+            ) : null}
+
+            {roomResult ? (
+              <section className="log-panel" aria-live="polite">
+                <h3>Round log</h3>
+                {roundEvents.length === 0 ? (
+                  <p>Belum ada lemparan atau aksi.</p>
+                ) : (
+                  roundEvents.map((event) => (
+                    <p className="event-line" key={event.id}>
+                      <strong>{String(event.payload.label || event.event_type)}</strong>
+                      {typeof event.payload.detail === 'string' ? ` · ${event.payload.detail}` : ''}
+                    </p>
+                  ))
+                )}
+              </section>
+            ) : null}
+
+            {authMessage ? <p className="form-message" role="status">{authMessage}</p> : null}
+          </aside>
+        </section>
+      )}
+      {sheetOpen ? (
+        <div className="sheet-backdrop" role="presentation" onMouseDown={() => setSheetOpen(false)}>
+          <section
+            className="character-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="character-sheet-title"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-heading">
+              <div>
+                <span className="eyebrow">Character sheet</span>
+                <h2 id="character-sheet-title">{sheet.name || 'Character baru'}</h2>
+              </div>
+              <button className="icon-button" type="button" aria-label="Tutup character sheet" onClick={() => setSheetOpen(false)}>×</button>
+            </div>
+            <form onSubmit={saveSheet} className="sheet-form">
+              <label>Nama character<input value={sheet.name} onChange={(event) => updateSheetField('name', event.target.value)} required /></label>
+              <label>Kelas<input value={sheet.className} onChange={(event) => updateSheetField('className', event.target.value)} required /></label>
+              <label>Level<input type="number" min="1" max="20" value={sheet.level} onChange={(event) => updateSheetField('level', Number(event.target.value))} /></label>
+              <label>Spesies<input value={sheet.species} onChange={(event) => updateSheetField('species', event.target.value)} /></label>
+              <label>HP saat ini<input type="number" min="0" value={sheet.hp} onChange={(event) => updateSheetField('hp', Number(event.target.value))} /></label>
+              <label>HP maksimum<input type="number" min="1" value={sheet.maxHp} onChange={(event) => updateSheetField('maxHp', Number(event.target.value))} /></label>
+              <label>Temp HP<input type="number" min="0" value={sheet.tempHp} onChange={(event) => updateSheetField('tempHp', Number(event.target.value))} /></label>
+              <label>AC<input type="number" min="0" value={sheet.ac} onChange={(event) => updateSheetField('ac', Number(event.target.value))} /></label>
+              <label>Initiative<input type="number" value={sheet.initiative} onChange={(event) => updateSheetField('initiative', Number(event.target.value))} /></label>
+              <label>Speed<input type="number" min="0" value={sheet.speed} onChange={(event) => updateSheetField('speed', Number(event.target.value))} /></label>
+              <label>Passive Perception<input type="number" min="0" value={sheet.passivePerception} onChange={(event) => updateSheetField('passivePerception', Number(event.target.value))} /></label>
+              <button className="primary-button sheet-save" type="submit" disabled={busy}>Simpan character</button>
+            </form>
+          </section>
+        </div>
+      ) : null}
+    </main>
+  )
+}
+
+export default App
