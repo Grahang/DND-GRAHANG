@@ -1,0 +1,28 @@
+name: DB Tests
+
+on:
+  push:
+    branches:
+      - perbaikan-vtt
+
+jobs:
+  db-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: campaign-app
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.8.0
+
+      - name: Start local database
+        run: supabase db start
+
+      - name: Run database tests
+        run: supabase test db
