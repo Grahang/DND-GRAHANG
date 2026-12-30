@@ -7,7 +7,8 @@ bawah dilakukan manual oleh user.
 Ringkasan urutan:
 
 1. Backup database.
-2. Pasang migrasi `202612300001` sampai `202612300007` berurutan.
+2. Pasang migrasi berurutan: `20261229105638`, `20261229233309`, lalu
+   `202612300001` sampai `202612300007`.
 3. Deploy Edge Function `ai-dm-turn`.
 4. Deploy frontend.
 5. Cek hasil.
@@ -63,27 +64,32 @@ Simpan juga daftar nama secret Edge Function (tanpa nilainya):
 
 Jalankan migrasi berurutan. Jangan mengubah file migrasi lama.
 
-Daftar file di `campaign-app/supabase/migrations/`:
+Daftar file di `campaign-app/supabase/migrations/`, sesuai urutan versi:
 
-1. `202612300001_revoke_direct_table_writes.sql`
+1. `20261229105638_restrict_room_member_updates.sql`
+   Batasi perubahan membership lewat RLS hanya untuk pemilik room.
+2. `20261229233309_restrict_room_members_client_updates.sql`
+   Cabut hak `UPDATE` langsung `room_members` dari client; perubahan membership
+   harus lewat RPC yang memeriksa otorisasi.
+3. `202612300001_revoke_direct_table_writes.sql`
    Cabut insert langsung `campaign_events` dan insert/update `characters` untuk
    `authenticated`.
-2. `202612300002_ai_dm_atomic_action.sql`
+4. `202612300002_ai_dm_atomic_action.sql`
    Hapus `apply_ai_npcs`, `apply_ai_floor`, dan `complete_ai_dm_turn` lama.
    Buat `complete_ai_dm_turn` baru yang atomik dan khusus `service_role`.
    Tambah `run_floor_state.floor_number`.
-3. `202612300003_hide_hidden_npc_events.sql`
+5. `202612300003_hide_hidden_npc_events.sql`
    Nama NPC tersembunyi tidak lagi masuk `campaign_events`; event lama
    dibersihkan dari nama NPC tersembunyi.
-4. `202612300004_wipe_propose_membership.sql`
+6. `202612300004_wipe_propose_membership.sql`
    `propose_roguelite_wipe` wajib member aktif room.
-5. `202612300005_clear_floor_expected_floor.sql`
+7. `202612300005_clear_floor_expected_floor.sql`
    Hapus `clear_roguelite_floor(uuid)` lama; versi baru memakai
    `p_expected_floor`.
-6. `202612300006_remove_room_member.sql`
+8. `202612300006_remove_room_member.sql`
    Tambah `room_members.removed_at`, RPC `remove_room_member`, tolak pemain
    yang dikeluarkan saat join, perbaiki hitungan kapasitas 7.
-7. `202612300007_ai_dm_rate_limit.sql`
+9. `202612300007_ai_dm_rate_limit.sql`
    Tabel `ai_dm_rate_events` dan rate limit di `begin_ai_dm_turn`
    (5 per user dan 12 per room per 60 detik).
 
@@ -101,10 +107,21 @@ npx supabase db push
 `db push` akan menerapkan semua migrasi yang belum ada di riwayat project.
 Periksa daftar yang akan diterapkan sebelum setuju.
 
-Opsi 2 — SQL Editor satu per satu sesuai urutan nama file di atas.
-Kalau memakai cara ini, catat juga versi/namanya di tabel riwayat migrasi
-(`supabase_migrations.schema_migrations`) agar `db push` berikutnya tidak
-mengulang. Jangan menjalankan `supabase db reset` ke project online.
+Opsi 2 — SQL Editor satu per satu, hanya bila CLI tidak bisa dipakai.
+Hubungkan CLI ke project yang sama. Setelah tiap file sukses, cek
+`npx supabase migration list --remote`. Jika SQL sudah diterapkan tetapi
+versinya belum tercatat, tandai hanya versi itu:
+
+```bash
+npx supabase link --project-ref <PROJECT_REF>
+npx supabase migration list --remote
+npx supabase migration repair --status applied <MIGRATION_VERSION> --remote
+```
+
+`migration repair` hanya mengubah catatan riwayat; perintah itu tidak menjalankan
+SQL. Jangan menandai migrasi sebagai applied sebelum memverifikasi seluruh
+perubahannya. Jangan mengedit `supabase_migrations.schema_migrations` langsung
+atau menjalankan `supabase db reset` ke project online.
 
 ## 3. Deploy Edge Function `ai-dm-turn`
 
@@ -191,6 +208,9 @@ select
   has_function_privilege('authenticated', 'public.complete_ai_dm_turn(uuid,uuid,uuid,jsonb)', 'execute') as auth_can_complete,
   has_function_privilege('anon', 'public.complete_ai_dm_turn(uuid,uuid,uuid,jsonb)', 'execute') as anon_can_complete,
   has_function_privilege('service_role', 'public.complete_ai_dm_turn(uuid,uuid,uuid,jsonb)', 'execute') as service_can_complete;
+
+select has_table_privilege('authenticated', 'public.room_members', 'UPDATE')
+  as authenticated_can_update_members;
 ```
 
 Hasil yang diharapkan:
@@ -201,6 +221,7 @@ Hasil yang diharapkan:
 - `rate_events_table` = `ai_dm_rate_events`.
 - `auth_can_complete` = false, `anon_can_complete` = false,
   `service_can_complete` = true.
+- `authenticated_can_update_members` = false.
 
 ### 5.2 Cek UI dengan dua browser/window (host dan player)
 
@@ -246,33 +267,30 @@ Hasil yang diharapkan:
 
 ## 6. Cara membatalkan (rollback)
 
-Pilihan paling aman dan utuh adalah restore backup database, lalu deploy
-ulang kode lama. Lakukan dalam satu jendela maintenance.
+Rollback frontend saja jika versi lama tetap kompatibel dengan grant, skema,
+dan RPC database yang masih aktif. Migrasi database tidak otomatis aman untuk
+dibalik: migrasi `002` menghapus RPC lama, sedangkan `005` mengganti signature RPC.
+Jangan deploy Edge Function lama saat database baru masih aktif.
 
-Urutan yang disarankan:
+Restore backup penuh adalah langkah darurat dan dapat menghapus semua perubahan
+setelah waktu backup. Jangan restore langsung ke database live sebagai langkah
+pertama, dan jangan jalankan `pg_restore` ke database yang sudah bermigrasi.
 
-1. Umumkan maintenance singkat dan minta pemain berhenti bermain.
-2. Rollback frontend: deploy ulang build dari commit sebelum Tahap 1, atau
-   rollback deployment di hosting. Frontend lama tidak memanggil RPC baru
-   (`remove_room_member`, `clear_roguelite_floor` versi dua parameter).
-3. Rollback Edge Function: deploy `ai-dm-turn` versi lama (misalnya dari
-   branch `main` sebelum perubahan Tahap 1).
-4. Rollback database: restore backup dari langkah 1 lewat Dashboard →
-   Database → Backups → Restore, atau `pg_restore` dari file backup manual.
-   Restore mengembalikan skema dan data seperti sebelum migrasi, termasuk
-   fungsi RPC lama (`apply_ai_npcs`, `complete_ai_dm_turn` lama,
-   `clear_roguelite_floor(uuid)`) dan menghapus objek baru
-   (`removed_at`, `ai_dm_rate_events`).
+Jika restore database memang diperlukan:
 
-Catatan rollback:
+1. Aktifkan maintenance dan hentikan penulisan aplikasi, termasuk AI-DM.
+   Pastikan tidak ada aktivitas pemain yang masih mengubah data.
+2. Buat backup kondisi live saat ini sebelum restore; simpan terpisah.
+3. Pulihkan backup pra-deploy ke project/database non-production terlebih
+   dahulu dan verifikasi skema, data, serta fungsi RPC.
+4. Bandingkan perubahan valid sejak backup pra-deploy. Ekspor dan rekonsiliasi
+   perubahan itu sebelum mengganti database live. Jika perubahan belum bisa
+   direkonsiliasi, jangan lanjutkan restore penuh; pertahankan database dan
+   lakukan perbaikan maju.
+5. Setelah hasil restore tervalidasi dan data terselamatkan, pulihkan database
+   live lewat prosedur restore Supabase yang sesuai. Deploy Edge Function dan
+   frontend yang cocok dengan skema hasil restore, lalu buka maintenance.
 
-- Restore backup menghapus data yang dibuat setelah waktu backup. Karena itu
-  backup harus dilakukan tepat sebelum migrasi.
-- Jangan hanya me-rollback Edge Function tanpa database: Edge Function lama
-  membutuhkan RPC lama yang sudah dihapus migrasi `002`.
-- Kalau hanya frontend yang bermasalah dan database sudah stabil, cukup
-  rollback frontend ke deployment sebelumnya; migrasi baru tetap kompatibel
-  dengan alur lama kecuali RPC yang memang diganti (misalnya
-  `clear_roguelite_floor` dan `remove_room_member`).
-- Secret Edge Function tidak berubah karena deploy ini, jadi tidak perlu
-  dikembalikan.
+Restore backup tidak mempertahankan penulisan setelah snapshot. Backup tepat
+sebelum deploy saja tidak mencegah hilangnya data jika pemain atau tes menulis
+setelah snapshot. Secret Edge Function tidak berubah pada deploy ini.

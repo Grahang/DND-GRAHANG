@@ -2,7 +2,7 @@
 -- Host removal, access loss, removed players cannot rejoin, and capacity 7.
 BEGIN;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(19);
 
 -- host:    11111111-1111-1111-1111-111111111111
 -- A:       22222222-2222-2222-2222-222222222222  (removed by host)
@@ -139,6 +139,25 @@ select throws_ok(
   'P0001',
   'Not an active room member',
   'removed player can no longer move a token'
+);
+select ok(
+  not has_table_privilege('authenticated', 'public.room_members', 'UPDATE'),
+  'authenticated clients cannot update room membership directly'
+);
+select throws_ok(
+  $$update public.room_members
+    set left_at = null
+    where room_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+      and user_id = '22222222-2222-2222-2222-222222222222'$$,
+  '42501',
+  null,
+  'removed player cannot reactivate membership with direct update'
+);
+select ok(
+  (select left_at is not null from public.room_members
+   where room_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+     and user_id = '22222222-2222-2222-2222-222222222222'),
+  'denied direct update keeps removed member inactive'
 );
 
 -- Free slot can be used by a new player; removed player stays blocked.
