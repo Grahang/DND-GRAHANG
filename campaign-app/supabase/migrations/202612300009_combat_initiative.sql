@@ -107,6 +107,7 @@ begin
   values (p_room_id, p_token_kind, p_token_id, coalesce(p_display_name,''), p_initiative_roll, p_hidden)
   returning id into v_id;
   perform public.ensure_combat_state(p_room_id);
+  update public.room_combat_state set updated_at = now() where room_id = p_room_id;
   return v_id;
 end;
 $$;
@@ -139,6 +140,7 @@ begin
       hidden = coalesce(p_hidden, hidden),
       updated_at = now()
   where id = p_entry_id and room_id = p_room_id;
+  update public.room_combat_state set updated_at = now() where room_id = p_room_id;
 end;
 $$;
 
@@ -152,9 +154,10 @@ declare
   v_user uuid := auth.uid();
   v_room public.rooms%rowtype;
   v_state public.room_combat_state%rowtype;
-  v_ids uuid[];
+  v_old_ids uuid[];
   v_idx integer;
   v_next uuid;
+  v_wrap boolean := false;
 begin
   if v_user is null then raise exception 'Authentication required'; end if;
   select * into v_room from public.rooms r where r.id = p_room_id;
@@ -162,21 +165,51 @@ begin
   if v_room.owner_id <> v_user then raise exception 'Only host can manage combat'; end if;
 
   select * into v_state from public.room_combat_state s where s.room_id = p_room_id;
+
+  -- capture old order including removed entry
+  select array_agg(id order by initiative_roll desc, seq, created_at)
+  into v_old_ids
+  from public.room_combat_initiative
+  where room_id = p_room_id;
+
   if v_state.active_entry_id = p_entry_id then
-    select array_agg(id order by initiative_roll desc, seq, created_at)
-    into v_ids
-    from public.room_combat_initiative
-    where room_id = p_room_id and id <> p_entry_id;
-    if v_ids is null or array_length(v_ids,1) is null then
+    select i into v_idx
+    from unnest(v_old_ids) with ordinality as t(id, i)
+    where id = p_entry_id;
+
+    if v_old_ids is null or array_length(v_old_ids, 1) is null then
       v_next := null;
+    elsif v_idx >= array_length(v_old_ids, 1) then
+      -- removed last: wrap to first remaining and increment round
+      select id into v_next
+      from public.room_combat_initiative
+      where room_id = p_room_id and id <> p_entry_id
+      order by initiative_roll desc, seq, created_at
+      limit 1;
+      v_wrap := true;
     else
-      -- find index of removed in original order to pick next; fallback to first
-      v_next := v_ids[1];
+      -- next entry in old order (index+1) remains after deletion
+      v_next := v_old_ids[v_idx + 1];
     end if;
-    update public.room_combat_state set active_entry_id = v_next, updated_at = now() where room_id = p_room_id;
+
+    if v_wrap then
+      update public.room_combat_state
+      set active_entry_id = v_next,
+          round = round + 1,
+          updated_at = now()
+      where room_id = p_room_id;
+    else
+      update public.room_combat_state
+      set active_entry_id = v_next,
+          updated_at = now()
+      where room_id = p_room_id;
+    end if;
   end if;
 
   delete from public.room_combat_initiative where id = p_entry_id and room_id = p_room_id;
+
+  -- touch updated_at for realtime reload
+  update public.room_combat_state set updated_at = now() where room_id = p_room_id;
 end;
 $$;
 
@@ -225,13 +258,13 @@ $$;
 -- Grants
 revoke all on function public.ensure_combat_state(uuid) from public, anon;
 revoke all on function public.add_initiative_entry(uuid, text, uuid, text, integer, boolean) from public, anon;
-revoke all on function public.update_initiative_entry(uuid, uuid, integer, text[], boolean) from public, anon;
+revoke all on function public.update_initiative_entry(uuid, uuid, integer, text[], boolean, boolean) from public, anon;
 revoke all on function public.remove_initiative_entry(uuid, uuid) from public, anon;
 revoke all on function public.next_turn(uuid) from public, anon;
 
 grant execute on function public.ensure_combat_state(uuid) to authenticated;
 grant execute on function public.add_initiative_entry(uuid, text, uuid, text, integer, boolean) to authenticated;
-grant execute on function public.update_initiative_entry(uuid, uuid, integer, text[], boolean) to authenticated;
+grant execute on function public.update_initiative_entry(uuid, uuid, integer, text[], boolean, boolean) to authenticated;
 grant execute on function public.remove_initiative_entry(uuid, uuid) to authenticated;
 grant execute on function public.next_turn(uuid) to authenticated;
 
