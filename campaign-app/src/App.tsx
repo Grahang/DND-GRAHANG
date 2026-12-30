@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 
 import { supabase, supabaseConfigured, supabasePublishableKey } from './lib/supabase'
+import { DmControl } from './DmControl'
 
 type RoomResult = {
   room_id: string
@@ -828,6 +829,37 @@ function App() {
     setCombatEntries((entries ?? []) as CombatEntry[])
   }
 
+  async function reloadNpcs() {
+    if (!supabase || !roomResult) return
+    const roomId = roomResult.room_id
+    const { data, error } = await supabase
+      .from('room_npcs')
+      .select('id,name,npc_type,discovered,revealed,x,y,disposition,floor_enemy')
+      .eq('room_id', roomId)
+      .order('created_at', { ascending: true })
+    if (error) return
+    const base = (data ?? []) as RoomNpc[]
+    const ids = base.map((n) => n.id)
+    let secrets: Record<string, { ac: number; hp: number; max_hp: number; notes: string }> = {}
+    if (ids.length) {
+      const { data: secretData } = await supabase
+        .from('room_npc_secrets')
+        .select('npc_id,ac,hp,max_hp,notes')
+        .in('npc_id', ids)
+      for (const s of secretData ?? []) {
+        secrets[s.npc_id] = { ac: s.ac, hp: s.hp, max_hp: s.max_hp, notes: s.notes }
+      }
+    }
+    const merged = base.map((n) => ({
+      ...n,
+      ac: secrets[n.id]?.ac ?? 0,
+      hp: secrets[n.id]?.hp ?? 0,
+      max_hp: secrets[n.id]?.max_hp ?? 0,
+      notes: secrets[n.id]?.notes ?? '',
+    }))
+    setNpcs(merged)
+  }
+
   async function startCombat() {
     if (!supabase || !roomResult || !isHost) return
     setBusy(true)
@@ -1611,6 +1643,17 @@ function App() {
                     })}
                 </ol>
               </section>
+            ) : null}
+
+            {roomResult ? (
+              <DmControl
+                roomId={roomResult.room_id}
+                isHost={isHost}
+                busy={busy}
+                setBusy={setBusy}
+                setAuthMessage={setAuthMessage}
+                onRefresh={() => void reloadNpcs()}
+              />
             ) : null}
 
             {roomResult ? (
