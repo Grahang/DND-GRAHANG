@@ -297,7 +297,7 @@ select lives_ok(
 );
 reset role;
 select is(
-  (select count(*)::int from public.room_npcs where room_id = '55555555-5555-5555-5555-555555555555'),
+  (select count(*)::int from public.room_npcs where room_id = '55555555-5555-5555-5555-555555555555' and floor_enemy = false),
   1,
   'npc action creates one room npc'
 );

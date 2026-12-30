@@ -69,7 +69,7 @@ set local request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 select throws_ok(
   $$insert into public.room_npcs (id, room_id, name, npc_type, discovered, revealed, x, y, disposition, floor_enemy) values ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '55555555-5555-5555-5555-555555555555', 'Evil', 'enemy', true, false, 0, 0, 'hostile', false)$$,
   '42501',
-  'player cannot create NPC'
+  'permission denied for table room_npcs'
 );
 reset role;
 
