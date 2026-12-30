@@ -240,6 +240,7 @@ function App() {
   const [purchasedHubUpgrades, setPurchasedHubUpgrades] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'reconnecting' | 'offline'>('connected')
+  const [realtimeMessage, setRealtimeMessage] = useState('')
 
   useEffect(() => {
     if (!supabase) return
@@ -649,6 +650,7 @@ function App() {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           setConnectionStatus('connected')
+          setRealtimeMessage('')
           void loadRoom()
           void loadMembers()
           void loadCharacters()
@@ -657,7 +659,14 @@ function App() {
           void loadRoguelite()
           void loadAiDmState()
           void loadNpcs()
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setConnectionStatus('reconnecting')
+          setRealtimeMessage(
+            status === 'TIMED_OUT'
+              ? 'Koneksi realtime ke server habis waktu. Mencoba menyambung ulang...'
+              : 'Koneksi realtime bermasalah. Mencoba menyambung ulang...',
+          )
+        } else if (status === 'CLOSED') {
           setConnectionStatus('reconnecting')
         }
       })
@@ -687,7 +696,13 @@ function App() {
     window.addEventListener('focus', rehydrate)
     document.addEventListener('visibilitychange', handleVisibility)
 
+    // Kicked players may miss the realtime event (RLS closes access), so poll membership.
+    const membershipPoll = window.setInterval(() => {
+      void loadMembers()
+    }, 5000)
+
     return () => {
+      window.clearInterval(membershipPoll)
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('focus', rehydrate)
@@ -1065,6 +1080,7 @@ function App() {
                     : `${roomMembers.length} player${roomMembers.length === 1 ? '' : 's'} joined`}
               </span>
             </div>
+            {realtimeMessage ? <p className="form-message" role="alert">{realtimeMessage}</p> : null}
 
             <div
               className="board"
