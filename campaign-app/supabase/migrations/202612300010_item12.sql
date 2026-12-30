@@ -61,6 +61,8 @@ declare
   v_i integer := 0;
   v_def public.enemy_definitions%rowtype;
   v_npc_id uuid;
+  v_x integer;
+  v_y integer;
 begin
   select r.room_id into v_room_id
   from public.campaign_runs r
@@ -81,35 +83,33 @@ begin
 
     v_i := v_i + 1;
 
-    declare
-      v_x integer := ((v_i - 1) % 6) * 2;
-      v_y integer := floor((v_i - 1) / 6) * 2;
-    begin
-      while exists (
-        select 1 from public.room_npcs
-        where room_id = v_room_id and x = v_x and y = v_y
-      ) loop
-        v_x := v_x + 1;
-        if v_x > 11 then
-          v_x := 0;
-          v_y := v_y + 1;
-          if v_y > 7 then v_y := 0; end if;
-        end if;
-      end loop;
+    v_x := ((v_i - 1) % 6) * 2;
+    v_y := floor((v_i - 1) / 6) * 2;
 
-      insert into public.room_npcs (
-        room_id, run_id, name, npc_type,
-        discovered, revealed, x, y, disposition, created_by, floor_enemy
-      )
-      values (
-        v_room_id, NEW.run_id, v_def.name, 'enemy',
-        false, false, v_x, v_y, 'hostile', null, true
-      )
-      returning id into v_npc_id;
+    while exists (
+      select 1 from public.room_npcs
+      where room_id = v_room_id and x = v_x and y = v_y
+    ) loop
+      v_x := v_x + 1;
+      if v_x > 11 then
+        v_x := 0;
+        v_y := v_y + 1;
+        if v_y > 7 then v_y := 0; end if;
+      end if;
+    end loop;
 
-      insert into public.room_npc_secrets (npc_id, ac, hp, max_hp, notes, dead, conditions)
-      values (v_npc_id, v_def.ac, v_def.hp, v_def.max_hp, '', false, '{}'::text[]);
-    end;
+    insert into public.room_npcs (
+      room_id, run_id, name, npc_type,
+      discovered, revealed, x, y, disposition, created_by, floor_enemy
+    )
+    values (
+      v_room_id, NEW.run_id, v_def.name, 'enemy',
+      false, false, v_x, v_y, 'hostile', null, true
+    )
+    returning id into v_npc_id;
+
+    insert into public.room_npc_secrets (npc_id, ac, hp, max_hp, notes, dead, conditions)
+    values (v_npc_id, v_def.ac, v_def.hp, v_def.hp, '', false, '{}'::text[]);
   end loop;
 
   return NEW;
