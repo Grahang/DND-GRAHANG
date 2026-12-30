@@ -1,70 +1,207 @@
-# Deploy Tahap 1 VTT Grahang
+# Deploy Tahap 1 VTT Grahang (Windows tanpa Docker)
 
 Panduan ini untuk memasang hasil Tahap 1 (item 1–10) ke Supabase online dan
-frontend. Tidak ada yang dijalankan otomatis oleh agent; semua langkah di
-bawah dilakukan manual oleh user.
+frontend. Semua perintah bisa dijalankan di Windows tanpa Docker. Tidak ada
+yang dijalankan otomatis oleh agent; semua langkah di bawah dilakukan manual
+oleh user.
 
 Ringkasan urutan:
 
-1. Backup database.
-2. Pasang migrasi berurutan: `20261229105638`, `20261229233309`, lalu
+1. Backup database (termasuk data) dan pastikan isinya benar.
+2. Pasang 9 migrasi baru berurutan: `20261229105638`, `20261229233309`, lalu
    `202612300001` sampai `202612300007`.
-3. Deploy Edge Function `ai-dm-turn`.
+3. Deploy Edge Function `ai-dm-turn` lewat Dashboard (tanpa Docker).
 4. Deploy frontend.
 5. Cek hasil.
 6. Kalau perlu batal, ikuti bagian rollback.
 
-> Catatan downtime: migrasi `002` menghapus RPC AI versi lama. Setelah migrasi
-> dipasang, Edge Function lama tidak bisa dipakai sampai langkah 3 selesai.
-> Lakukan dalam satu jendela singkat, lalu langsung deploy Edge Function.
+> Catatan downtime: migrasi `202612300002` menghapus RPC AI versi lama. Setelah
+> migrasi dipasang, Edge Function lama tidak bisa dipakai sampai langkah 3
+> selesai. Lakukan dalam satu jendela singkat, lalu langsung deploy Edge
+> Function.
+
+## Alat yang perlu disiapkan di Windows
+
+Hanya untuk backup/restore manual: pasang PostgreSQL client tools (berisi
+`pg_dump`, `pg_restore`, `psql`, `createdb`). Server lokal ikut terpasang dan
+boleh dipakai untuk uji restore.
+
+```powershell
+winget install -e --id PostgreSQL.PostgreSQL.17
+```
+
+Buka PowerShell baru, lalu tambahkan folder `bin` bila belum masuk PATH:
+
+```powershell
+$env:Path += ";C:\Program Files\PostgreSQL\17\bin"
+pg_dump --version
+```
+
+Database online tidak perlu Docker. Supabase CLI juga tidak perlu Docker untuk
+`login`, `link`, `migration list`, `migration repair`, dan `db push`.
 
 ## 1. Backup
 
-Lakukan backup sebelum menyentuh database.
+Lakukan backup sebelum menyentuh database. Simpan file backup di luar folder
+repo, misalnya `%USERPROFILE%\grahang-backup`. File backup berisi data pemain
+dan event; jangan di-commit.
 
-### Opsi A: backup bawaan Supabase (paling disarankan)
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\grahang-backup" | Out-Null
+```
+
+### Opsi A: backup bawaan Supabase Dashboard (paling disarankan)
+
+Backup Dashboard mencakup seluruh database, termasuk data auth (akun pemain).
 
 1. Buka Supabase Dashboard → project online → **Database → Backups**.
 2. Pastikan ada backup harian terbaru, atau klik **Create backup** bila
    tersedia di plan kamu. Kalau PITR aktif, catat waktu sebelum migrasi.
 3. Catat waktu backup (misalnya `2026-12-30 10:00 UTC`) untuk keperluan
    rollback.
+4. Jika tombol **Download backup** tersedia (plan tertentu), unduh file backup
+   ke `%USERPROFILE%\grahang-backup`.
 
-### Opsi B: backup manual dengan `pg_dump`
+### Opsi B: backup manual dengan `pg_dump` (data public)
 
-Ambil connection string dari Dashboard → **Connect** (pakai password database
-yang disimpan aman; jangan tempel password ke chat atau commit ke git).
+Cara ini tidak butuh Docker. Ambil kredensial dari Dashboard → **Connect**:
 
-```bash
-pg_dump "postgresql://postgres:<PASSWORD>@<HOST>:5432/postgres" \
-  -Fc -f backup-sebelum-tahap-1.dump
+- Pilih **Session pooler** (port 5432) bila koneksi langsung IPv6 bermasalah.
+- Host: `aws-0-<REGION>.pooler.supabase.com`
+- User: `postgres.<PROJECT_REF>`
+- Database: `postgres`
+- Password: password database (jangan tempel ke chat atau commit ke git).
+
+Jalankan `pg_dump` tanpa password di perintah; `pg_dump` akan meminta password
+secara interaktif.
+
+```powershell
+$HostName = "aws-0-<REGION>.pooler.supabase.com"
+$User     = "postgres.<PROJECT_REF>"
+$OutDir   = "$env:USERPROFILE\grahang-backup"
+
+pg_dump -h $HostName -p 5432 -U $User -d postgres `
+  -Fc --no-owner --no-privileges --schema=public `
+  --file="$OutDir\sebelum-tahap-1-public.dump"
 ```
 
-Atau format SQL biasa:
+Kalau koneksi langsung dipakai, ganti host menjadi
+`db.<PROJECT_REF>.supabase.co` dan user menjadi `postgres`.
 
-```bash
-pg_dump "postgresql://postgres:<PASSWORD>@<HOST>:5432/postgres" \
-  -f backup-sebelum-tahap-1.sql
+Backup data auth (akun pemain) secara terpisah sebagai pelengkap:
+
+```powershell
+pg_dump -h $HostName -p 5432 -U $User -d postgres `
+  -Fc --no-owner --no-privileges --schema=auth `
+  --file="$OutDir\sebelum-tahap-1-auth.dump"
 ```
 
-Simpan file backup di luar folder repo. File backup berisi data pemain dan
-event; jangan di-commit.
+Catatan: restore data auth ke project online lebih aman lewat backup Dashboard
+atau ke project baru. File `auth.dump` berguna untuk pemeriksaan dan pemulihan
+akun bila diperlukan.
+
+Untuk backup format SQL biasa (mudah dibaca):
+
+```powershell
+pg_dump -h $HostName -p 5432 -U $User -d postgres `
+  --no-owner --no-privileges --schema=public `
+  --file="$OutDir\sebelum-tahap-1-public.sql"
+```
 
 ### Backup kode Edge Function dan frontend
 
-```bash
+```powershell
+cd "D:\PROJECT THARIQ\PROJECT DND GRAHANG"
 git log --oneline -10
-git archive -o ../sebelum-tahap-1.zip HEAD
+git archive -o "$env:USERPROFILE\grahang-backup\sebelum-tahap-1.zip" HEAD
 ```
 
 Simpan juga daftar nama secret Edge Function (tanpa nilainya):
 `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
 
+### 1.1 Cara memastikan file backup benar-benar berisi data
+
+Jangan anggap file backup sukses hanya karena `pg_dump` tidak error. Lakukan
+tiga pemeriksaan berikut.
+
+**1. File ada dan ukurannya wajar (bukan 0 byte):**
+
+```powershell
+Get-Item "$env:USERPROFILE\grahang-backup\sebelum-tahap-1-public.dump" |
+  Select-Object Name, Length, LastWriteTime
+```
+
+**2. Daftar isi archive memuat entri data tabel:**
+
+```powershell
+pg_restore --list "$env:USERPROFILE\grahang-backup\sebelum-tahap-1-public.dump" |
+  Select-String "TABLE DATA"
+```
+
+Harus muncul baris `TABLE DATA` untuk tabel penting seperti
+`public profiles`, `public campaigns`, `public campaign_rooms`,
+`public room_members`, `public characters`, `public campaign_events`,
+`public room_npcs`, dan tabel roguelite. Jika tidak ada `TABLE DATA`, berarti
+archive hanya berisi struktur tanpa data.
+
+**3. Lihat isi data langsung tanpa mengubah database apa pun:**
+
+```powershell
+pg_restore -a -t public.campaign_events `
+  --file="$env:USERPROFILE\grahang-backup\cek-events.sql" `
+  "$env:USERPROFILE\grahang-backup\sebelum-tahap-1-public.dump"
+
+Select-String -Path "$env:USERPROFILE\grahang-backup\cek-events.sql" `
+  -Pattern "COPY public.campaign_events"
+(Get-Content "$env:USERPROFILE\grahang-backup\cek-events.sql" | Measure-Object -Line).Lines
+```
+
+File `cek-events.sql` harus memuat baris `COPY public.campaign_events ...`
+dan baris data pemain di bawahnya. Ulangi untuk tabel lain dengan mengganti
+nama tabel. Untuk backup format SQL biasa:
+
+```powershell
+Select-String -Path "$env:USERPROFILE\grahang-backup\sebelum-tahap-1-public.sql" `
+  -Pattern "COPY public.campaign_events"
+```
+
+**4. Uji restore penuh ke database non-production (bukti paling kuat):**
+
+Buat project Supabase baru (gratis, kosong) atau database lokal PostgreSQL 17,
+restore file backup ke sana, lalu hitung baris datanya. Jangan restore ke
+database live untuk uji ini.
+
+```powershell
+# Uji ke project Supabase baru (host/user/password dari Dashboard project baru)
+pg_restore -h <NEW_HOST> -p 5432 -U "postgres.<NEW_PROJECT_REF>" -d postgres `
+  --no-owner --no-privileges --schema=public `
+  "$env:USERPROFILE\grahang-backup\sebelum-tahap-1-public.dump"
+```
+
+Lalu di SQL Editor project baru:
+
+```sql
+select 'profiles' as tabel, count(*) from public.profiles
+union all select 'campaign_rooms', count(*) from public.campaign_rooms
+union all select 'room_members', count(*) from public.room_members
+union all select 'characters', count(*) from public.characters
+union all select 'campaign_events', count(*) from public.campaign_events;
+```
+
+Bandingkan hasil hitungan dengan database live sebelum backup. Angka harus
+sama atau sangat dekat (backup diambil pada waktu tertentu). Jika restore
+mengeluarkan error, baca pesan error dan jangan hapus file backup.
+
 ## 2. Pasang migrasi database
 
 Jalankan migrasi berurutan. Jangan mengubah file migrasi lama.
 
-Daftar file di `campaign-app/supabase/migrations/`, sesuai urutan versi:
+### Status migrasi yang sudah ada
+
+- Migrasi `202612290001` sampai `202612290012` sudah dipasang sebelumnya
+  (lihat `HANDOFF.md`).
+- Ada **9 migrasi baru** yang belum dipasang online. Pasang dengan urutan
+  berikut:
 
 1. `20261229105638_restrict_room_member_updates.sql`
    Batasi perubahan membership lewat RLS hanya untuk pemilik room.
@@ -93,28 +230,57 @@ Daftar file di `campaign-app/supabase/migrations/`, sesuai urutan versi:
    Tabel `ai_dm_rate_events` dan rate limit di `begin_ai_dm_turn`
    (5 per user dan 12 per room per 60 detik).
 
-### Cara memasang (pilih salah satu)
+Semua file ada di `campaign-app/supabase/migrations/`. Urutan lengkap 21 file
+di folder itu sama dengan urutan versi di atas (001–012 sebelumnya, lalu 9
+file baru).
 
-Opsi 1 — Supabase CLI (disarankan karena tercatat di riwayat migrasi):
+### Opsi 1: Supabase CLI `db push` (tanpa Docker)
 
-```bash
-cd campaign-app
+CLI untuk perintah remote tidak butuh Docker. Jalankan di PowerShell:
+
+```powershell
+cd "D:\PROJECT THARIQ\PROJECT DND GRAHANG\campaign-app"
 npx supabase login
 npx supabase link --project-ref <PROJECT_REF>
+npx supabase migration list --remote
+```
+
+Periksa output `migration list`: kolom kiri (Local) dan kanan (Remote). Jika
+migrasi `202612290001`–`202612290012` sudah tercatat di Remote dan 9 migrasi
+baru hanya ada di Local, lanjutkan:
+
+```powershell
 npx supabase db push
 ```
 
 `db push` akan menerapkan semua migrasi yang belum ada di riwayat project.
 Periksa daftar yang akan diterapkan sebelum setuju.
 
-Opsi 2 — SQL Editor satu per satu, hanya bila CLI tidak bisa dipakai.
-Hubungkan CLI ke project yang sama. Setelah tiap file sukses, cek
-`npx supabase migration list --remote`. Jika SQL sudah diterapkan tetapi
-versinya belum tercatat, tandai hanya versi itu:
+Jika `migration list` menunjukkan 001–012 belum tercatat di Remote padahal
+objeknya sudah ada di database (karena dulu dipasang lewat SQL Editor), jangan
+langsung `db push`; semua migrasi akan dicoba ulang dan gagal. Gunakan Opsi 2.
 
-```bash
+### Opsi 2: SQL Editor lewat browser (tanpa Docker, tanpa CLI)
+
+1. Buka Supabase Dashboard → **SQL Editor**.
+2. Untuk tiap file dari nomor 1 sampai 9 di atas, buka file di editor teks
+   Windows (misalnya Notepad atau VS Code), salin seluruh isinya, tempel ke SQL
+   Editor, lalu klik **Run**. Jangan lompat urutan.
+3. Setelah tiap file sukses, lanjut ke file berikutnya.
+4. Setelah semua sukses, catat versinya di riwayat migrasi agar CLI tahu
+   migrasi sudah terpasang. Hubungkan CLI ke project yang sama:
+
+```powershell
+cd "D:\PROJECT THARIQ\PROJECT DND GRAHANG\campaign-app"
+npx supabase login
 npx supabase link --project-ref <PROJECT_REF>
 npx supabase migration list --remote
+```
+
+Untuk tiap versi yang SQL-nya sudah dijalankan dan diverifikasi (termasuk
+`20261229105638` dan `20261229233309`):
+
+```powershell
 npx supabase migration repair --status applied <MIGRATION_VERSION> --remote
 ```
 
@@ -125,37 +291,35 @@ atau menjalankan `supabase db reset` ke project online.
 
 ## 3. Deploy Edge Function `ai-dm-turn`
 
-1. Pastikan secret tersedia (nilai tidak perlu ditampilkan di chat):
+CLI `functions deploy` membutuhkan Docker. Karena kamu tidak punya Docker,
+deploy lewat Supabase Dashboard.
 
-```bash
-cd campaign-app
+1. Buka Dashboard → **Edge Functions**. Pastikan function bernama
+   `ai-dm-turn` sudah ada (dibuat sebelumnya). Jika belum ada, klik
+   **Create a new function** dan beri nama `ai-dm-turn`.
+2. Buka function `ai-dm-turn` → editor kode (**Edit code** / **Via Editor**).
+3. Buka file lokal
+   `D:\PROJECT THARIQ\PROJECT DND GRAHANG\campaign-app\supabase\functions\ai-dm-turn\index.ts`
+   di Notepad/VS Code, salin seluruh isinya, tempel ke editor `index.ts` di
+   Dashboard.
+4. Klik **Deploy**.
+5. Pastikan secret tersedia di Dashboard → **Edge Functions → Manage secrets**
+   (atau **Project Settings → Edge Functions → Secrets**):
+   - `GEMINI_API_KEY`
+   - `OPENROUTER_API_KEY` (opsional, fallback)
+   - `OPENROUTER_MODEL` (opsional, default `openrouter/free`)
+
+   Nilai secret tidak perlu ditampilkan di chat. Jangan menaruh service role
+   key di frontend.
+6. `SUPABASE_URL`, `SUPABASE_ANON_KEY`, dan `SUPABASE_SERVICE_ROLE_KEY` sudah
+   disediakan otomatis oleh Supabase untuk Edge Function.
+
+Opsional, cek daftar secret dari CLI (tanpa Docker, nilai tidak ditampilkan):
+
+```powershell
+cd "D:\PROJECT THARIQ\PROJECT DND GRAHANG\campaign-app"
 npx supabase secrets list
 ```
-
-Kalau ada yang belum ada:
-
-```bash
-npx supabase secrets set GEMINI_API_KEY=<nilai> OPENROUTER_API_KEY=<nilai> OPENROUTER_MODEL=openrouter/free
-```
-
-`SUPABASE_URL`, `SUPABASE_ANON_KEY`, dan `SUPABASE_SERVICE_ROLE_KEY` sudah
-disediakan otomatis oleh Supabase untuk Edge Function. Jangan menaruh service
-role key di frontend.
-
-2. Deploy:
-
-```bash
-cd campaign-app
-npx supabase functions deploy ai-dm-turn
-```
-
-3. Lihat log setelah deploy untuk memastikan tidak ada error:
-
-```bash
-npx supabase functions logs ai-dm-turn
-```
-
-Atau buka Dashboard → **Edge Functions → ai-dm-turn → Logs**.
 
 ## 4. Deploy frontend
 
@@ -164,8 +328,8 @@ Atau buka Dashboard → **Edge Functions → ai-dm-turn → Logs**.
    - `VITE_SUPABASE_PUBLISHABLE_KEY`
 2. Build lokal untuk memastikan lolos:
 
-```bash
-cd campaign-app
+```powershell
+cd "D:\PROJECT THARIQ\PROJECT DND GRAHANG\campaign-app"
 npm ci
 npm run lint
 npm run build
@@ -186,7 +350,7 @@ Jalankan di SQL Editor:
 -- Migrasi tercatat?
 select version, name
 from supabase_migrations.schema_migrations
-where version >= '202612300001'
+where version >= '20261229105638'
 order by version;
 
 -- Objek baru ada dan fungsi lama hilang?
@@ -215,6 +379,9 @@ select has_table_privilege('authenticated', 'public.room_members', 'UPDATE')
 
 Hasil yang diharapkan:
 
+- Query migrasi menampilkan 9 versi, mulai `20261229105638`,
+  `20261229233309`, sampai `202612300007` (jika dipasang lewat SQL Editor dan
+  di-repair, versi tetap tercatat).
 - `old_clear_floor` = null (sudah dihapus).
 - `new_clear_floor`, `remove_member`, `atomic_ai` tidak null.
 - Kolom `removed_at` ada.
@@ -265,32 +432,64 @@ Hasil yang diharapkan:
   `SUPABASE_SERVICE_ROLE_KEY`.
 - Browser Console: pastikan tidak ada error Realtime atau 401/403 baru.
 
-## 6. Cara membatalkan (rollback)
+## 6. Restore database (termasuk data) di Windows tanpa Docker
 
 Rollback frontend saja jika versi lama tetap kompatibel dengan grant, skema,
 dan RPC database yang masih aktif. Migrasi database tidak otomatis aman untuk
-dibalik: migrasi `002` menghapus RPC lama, sedangkan `005` mengganti signature RPC.
-Jangan deploy Edge Function lama saat database baru masih aktif.
+dibalik: migrasi `202612300002` menghapus RPC lama, sedangkan
+`202612300005` mengganti signature RPC. Jangan deploy Edge Function lama saat
+database baru masih aktif.
 
 Restore backup penuh adalah langkah darurat dan dapat menghapus semua perubahan
-setelah waktu backup. Jangan restore langsung ke database live sebagai langkah
-pertama, dan jangan jalankan `pg_restore` ke database yang sudah bermigrasi.
+setelah waktu backup. Backup tepat sebelum deploy saja tidak mencegah hilangnya
+data jika pemain atau tes menulis setelah snapshot.
 
-Jika restore database memang diperlukan:
+### 6.1 Restore file backup Supabase Dashboard
+
+1. Buka Dashboard → **Database → Backups**.
+2. Pilih backup yang dibuat sebelum migrasi.
+3. Ikuti prosedur restore yang tersedia di Dashboard (plan tertentu) atau
+   minta restore lewat Supabase Support. Restore Dashboard memulihkan skema dan
+   data sekaligus, termasuk auth.
+4. Setelah restore selesai, buka bagian 5.1 untuk memastikan database kembali
+   ke kondisi sebelum Tahap 1.
+
+### 6.2 Restore manual dengan `pg_restore` (data public)
+
+Lakukan hanya jika restore Dashboard tidak tersedia. Urutannya:
 
 1. Aktifkan maintenance dan hentikan penulisan aplikasi, termasuk AI-DM.
    Pastikan tidak ada aktivitas pemain yang masih mengubah data.
-2. Buat backup kondisi live saat ini sebelum restore; simpan terpisah.
-3. Pulihkan backup pra-deploy ke project/database non-production terlebih
-   dahulu dan verifikasi skema, data, serta fungsi RPC.
-4. Bandingkan perubahan valid sejak backup pra-deploy. Ekspor dan rekonsiliasi
-   perubahan itu sebelum mengganti database live. Jika perubahan belum bisa
-   direkonsiliasi, jangan lanjutkan restore penuh; pertahankan database dan
-   lakukan perbaikan maju.
-5. Setelah hasil restore tervalidasi dan data terselamatkan, pulihkan database
-   live lewat prosedur restore Supabase yang sesuai. Deploy Edge Function dan
-   frontend yang cocok dengan skema hasil restore, lalu buka maintenance.
+2. Buat backup kondisi live saat ini sebelum restore; simpan terpisah
+   (misalnya `sebelum-restore.dump`).
+3. Uji file backup dengan langkah 1.1 butir 4 ke project baru atau database
+   lokal. Jangan restore langsung ke database live sebagai uji coba.
+4. Bandingkan data valid yang ditulis setelah backup (misalnya event atau
+   karakter baru) dan rekonsiliasi sebelum mengganti database live. Kalau
+   belum bisa direkonsiliasi, jangan lanjutkan restore penuh; lakukan perbaikan
+   maju.
+5. Setelah restore tervalidasi, restore ke database live (hati-hati: `--clean`
+   menghapus objek lama di schema `public`):
 
-Restore backup tidak mempertahankan penulisan setelah snapshot. Backup tepat
-sebelum deploy saja tidak mencegah hilangnya data jika pemain atau tes menulis
-setelah snapshot. Secret Edge Function tidak berubah pada deploy ini.
+```powershell
+pg_restore -h $HostName -p 5432 -U $User -d postgres `
+  --no-owner --no-privileges --clean --if-exists --schema=public `
+  "$env:USERPROFILE\grahang-backup\sebelum-tahap-1-public.dump"
+```
+
+6. Data auth tidak ikut di file `public.dump`. Jika akun pemain juga perlu
+   dipulihkan, gunakan backup Dashboard (6.1) atau restore `auth.dump` hanya
+   sesuai prosedur Supabase.
+7. Deploy Edge Function dan frontend yang cocok dengan skema hasil restore,
+   lalu buka maintenance.
+
+### 6.3 Uji restore lokal (opsional, tanpa Docker)
+
+PostgreSQL 17 dari langkah "Alat yang perlu disiapkan" sudah menyediakan
+server lokal. Ini cara aman untuk membuktikan file backup bisa direstore.
+Namun karena database lokal tidak punya schema `auth` dan role Supabase,
+restore penuh bisa memunculkan error foreign key ke `auth.users`. Cara paling
+mendekati production adalah uji restore ke project Supabase baru (langkah 1.1
+butir 4).
+
+Secret Edge Function tidak berubah pada deploy ini.
