@@ -166,6 +166,8 @@ type RoomNpc = {
   y: number
   disposition: 'friendly' | 'neutral' | 'hostile'
   notes: string
+  dead?: boolean
+  conditions?: string[]
   floor_enemy?: boolean
 }
 
@@ -538,14 +540,14 @@ function App() {
       const base = (data ?? []) as RoomNpc[]
       // Load secrets (host only; non-host gets empty via RLS)
       const ids = base.map((n) => n.id)
-      let secrets: Record<string, { ac: number; hp: number; max_hp: number; notes: string }> = {}
+      let secrets: Record<string, { ac: number; hp: number; max_hp: number; notes: string; dead?: boolean; conditions?: string[] }> = {}
       if (ids.length) {
         const { data: secretData } = await supabase
           .from('room_npc_secrets')
-          .select('npc_id,ac,hp,max_hp,notes')
+          .select('npc_id,ac,hp,max_hp,notes,dead,conditions')
           .in('npc_id', ids)
         for (const s of secretData ?? []) {
-          secrets[s.npc_id] = { ac: s.ac, hp: s.hp, max_hp: s.max_hp, notes: s.notes }
+          secrets[s.npc_id] = { ac: s.ac, hp: s.hp, max_hp: s.max_hp, notes: s.notes, dead: s.dead, conditions: s.conditions }
         }
       }
       const merged = base.map((n) => ({
@@ -554,6 +556,8 @@ function App() {
         hp: secrets[n.id]?.hp ?? 0,
         max_hp: secrets[n.id]?.max_hp ?? 0,
         notes: secrets[n.id]?.notes ?? '',
+        dead: secrets[n.id]?.dead ?? false,
+        conditions: secrets[n.id]?.conditions ?? [],
       }))
       setNpcs(merged)
     }
@@ -764,7 +768,7 @@ function App() {
       void loadSnapshots()
       void loadRoguelite()
       void loadAiDmState()
-      void loadNpcs()
+      // NPC/secrets rely on realtime; avoid repeated polling on room_npc_secrets.
     }
     const handleOffline = () => setConnectionStatus('offline')
     const handleOnline = () => rehydrate()
@@ -779,7 +783,7 @@ function App() {
     // Kicked players may miss the realtime event (RLS closes access), so poll membership.
     const membershipPoll = window.setInterval(() => {
       void loadMembers()
-    }, 5000)
+    }, 30000)
 
     return () => {
       window.clearInterval(membershipPoll)
@@ -840,14 +844,14 @@ function App() {
     if (error) return
     const base = (data ?? []) as RoomNpc[]
     const ids = base.map((n) => n.id)
-    let secrets: Record<string, { ac: number; hp: number; max_hp: number; notes: string }> = {}
+    let secrets: Record<string, { ac: number; hp: number; max_hp: number; notes: string; dead?: boolean; conditions?: string[] }> = {}
     if (ids.length) {
       const { data: secretData } = await supabase
         .from('room_npc_secrets')
-        .select('npc_id,ac,hp,max_hp,notes')
+        .select('npc_id,ac,hp,max_hp,notes,dead,conditions')
         .in('npc_id', ids)
       for (const s of secretData ?? []) {
-        secrets[s.npc_id] = { ac: s.ac, hp: s.hp, max_hp: s.max_hp, notes: s.notes }
+        secrets[s.npc_id] = { ac: s.ac, hp: s.hp, max_hp: s.max_hp, notes: s.notes, dead: s.dead, conditions: s.conditions }
       }
     }
     const merged = base.map((n) => ({
@@ -856,6 +860,8 @@ function App() {
       hp: secrets[n.id]?.hp ?? 0,
       max_hp: secrets[n.id]?.max_hp ?? 0,
       notes: secrets[n.id]?.notes ?? '',
+      dead: secrets[n.id]?.dead ?? false,
+      conditions: secrets[n.id]?.conditions ?? [],
     }))
     setNpcs(merged)
   }
@@ -1579,6 +1585,7 @@ function App() {
                 {isHost && combatState ? (
                   <form
                     className="combat-add"
+                    aria-label="Panel tambah token initiative"
                     onSubmit={(event) => {
                       event.preventDefault()
                       const form = event.currentTarget
@@ -1589,8 +1596,9 @@ function App() {
                       form.reset()
                     }}
                   >
-                    <input name="name" placeholder="Nama token" required />
-                    <input name="roll" type="number" placeholder="Initiative" />
+                    <h4>Panel tambah token initiative</h4>
+                    <label>Nama token<input name="name" placeholder="Nama token" required /></label>
+                    <label>Initiative<input name="roll" type="number" placeholder="Initiative" /></label>
                     <label><input name="hidden" type="checkbox" /> Tersembunyi</label>
                     <button type="submit" disabled={busy}>Tambah token</button>
                   </form>
@@ -1610,16 +1618,18 @@ function App() {
                           {entry.hidden && !isHost ? null : entry.conditions.length ? <span>{entry.conditions.join(', ')}</span> : null}
                           {!entry.hidden || isHost ? (entry.dead ? <span>Mati</span> : null) : null}
                           {isHost ? (
-                            <div className="combat-edit">
-                              <input
+                            <div className="combat-edit" aria-label="Editor inline HP/max HP/kondisi/Mati/Tersembunyi">
+                              <label>Initiative<input
                                 type="number"
+                                aria-label="Initiative"
                                 defaultValue={entry.initiative_roll}
                                 onBlur={(event) => void updateCombatEntry(entry.id, Number(event.target.value || 0), entry.conditions.join(', '), entry.dead, entry.hidden)}
-                              />
-                              <input
+                              /></label>
+                              <label>Kondisi<input
+                                aria-label="Kondisi"
                                 defaultValue={entry.conditions.join(', ')}
                                 onBlur={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, event.target.value, entry.dead, entry.hidden)}
-                              />
+                              /></label>
                               <label>
                                 <input
                                   type="checkbox"
@@ -1654,6 +1664,8 @@ function App() {
                 setBusy={setBusy}
                 setAuthMessage={setAuthMessage}
                 onRefresh={() => void reloadNpcs()}
+                npcs={npcs.map((n) => ({ id: n.id, name: n.name, x: n.x, y: n.y }))}
+                members={roomMembers.map((m) => ({ user_id: m.user_id, display_name: m.display_name }))}
               />
             ) : null}
 
@@ -1809,6 +1821,7 @@ function App() {
                           </span>
                           <span>
                             {visible ? 'Terlihat party' : 'Tersembunyi'}
+                            {isHost && npc.dead ? ' · Mati' : ''}
                             {isHost && npc.notes ? ` · ${npc.notes}` : ''}
                           </span>
                           {roomRecord?.owner_id === userId ? (
