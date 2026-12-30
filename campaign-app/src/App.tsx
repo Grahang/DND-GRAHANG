@@ -165,6 +165,7 @@ type RoomNpc = {
   y: number
   disposition: 'friendly' | 'neutral' | 'hostile'
   notes: string
+  floor_enemy?: boolean
 }
 
 type CombatState = {
@@ -528,11 +529,32 @@ function App() {
       if (!supabase) return
       const { data, error } = await supabase
         .from('room_npcs')
-        .select('id,name,npc_type,ac,hp,max_hp,discovered,revealed,x,y,disposition,notes')
+        .select('id,name,npc_type,discovered,revealed,x,y,disposition,floor_enemy')
         .eq('room_id', roomId)
         .order('created_at', { ascending: true })
 
-      if (!error) setNpcs((data ?? []) as RoomNpc[])
+      if (error) return
+      const base = (data ?? []) as RoomNpc[]
+      // Load secrets (host only; non-host gets empty via RLS)
+      const ids = base.map((n) => n.id)
+      let secrets: Record<string, { ac: number; hp: number; max_hp: number; notes: string }> = {}
+      if (ids.length) {
+        const { data: secretData } = await supabase
+          .from('room_npc_secrets')
+          .select('npc_id,ac,hp,max_hp,notes')
+          .in('npc_id', ids)
+        for (const s of secretData ?? []) {
+          secrets[s.npc_id] = { ac: s.ac, hp: s.hp, max_hp: s.max_hp, notes: s.notes }
+        }
+      }
+      const merged = base.map((n) => ({
+        ...n,
+        ac: secrets[n.id]?.ac ?? 0,
+        hp: secrets[n.id]?.hp ?? 0,
+        max_hp: secrets[n.id]?.max_hp ?? 0,
+        notes: secrets[n.id]?.notes ?? '',
+      }))
+      setNpcs(merged)
     }
 
     async function loadCombat() {
