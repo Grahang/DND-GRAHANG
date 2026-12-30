@@ -4,7 +4,7 @@
 -- SEC-04: Hidden initiative entry must not leak initiative score to non-owner.
 BEGIN;
 create extension if not exists pgtap with schema extensions;
-select plan(12);
+select plan(11);
 
 -- host:   11111111-1111-1111-1111-111111111111
 -- player: 22222222-2222-2222-2222-222222222222
