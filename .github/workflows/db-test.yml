@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - perbaikan-vtt
+      - tahap-2-combat
 
 jobs:
   db-test:

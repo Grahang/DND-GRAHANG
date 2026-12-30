@@ -167,6 +167,25 @@ type RoomNpc = {
   notes: string
 }
 
+type CombatState = {
+  room_id: string
+  round: number
+  active_entry_id: string | null
+}
+
+type CombatEntry = {
+  id: string
+  room_id: string
+  token_kind: 'player' | 'npc' | 'dm'
+  token_id: string | null
+  display_name: string
+  initiative_roll: number
+  conditions: string[]
+  dead: boolean
+  hidden: boolean
+  seq: number
+}
+
 const defaultAiDmState: AiDmRoomState = {
   paused: false,
   turn_status: 'idle',
@@ -231,6 +250,8 @@ function App() {
   const [aiMessage, setAiMessage] = useState('')
   const [aiDmState, setAiDmState] = useState<AiDmRoomState>(defaultAiDmState)
   const [npcs, setNpcs] = useState<RoomNpc[]>([])
+  const [combatState, setCombatState] = useState<CombatState | null>(null)
+  const [combatEntries, setCombatEntries] = useState<CombatEntry[]>([])
   const [snapshots, setSnapshots] = useState<CampaignSnapshot[]>([])
   const [activeRun, setActiveRun] = useState<CampaignRun | null>(null)
   const [metaCurrency, setMetaCurrency] = useState({ balance: 0, lifetime_earned: 0 })
@@ -315,6 +336,8 @@ function App() {
     setRoomRecord(null)
     setRoomMembers([])
     setNpcs([])
+    setCombatState(null)
+    setCombatEntries([])
   }
 
   async function createRoom(event: FormEvent) {
@@ -367,6 +390,8 @@ function App() {
     setRoomMembers([])
     setCharacters([])
     setNpcs([])
+    setCombatState(null)
+    setCombatEntries([])
     setActiveRun(null)
     setRunFloorState(null)
     setWipeProposals([])
@@ -510,6 +535,26 @@ function App() {
       if (!error) setNpcs((data ?? []) as RoomNpc[])
     }
 
+    async function loadCombat() {
+      if (!supabase) return
+      const [{ data: state }, { data: entries }] = await Promise.all([
+        supabase
+          .from('room_combat_state')
+          .select('room_id,round,active_entry_id')
+          .eq('room_id', roomId)
+          .maybeSingle(),
+        supabase
+          .from('room_combat_initiative')
+          .select('id,room_id,token_kind,token_id,display_name,initiative_roll,conditions,dead,hidden,seq')
+          .eq('room_id', roomId)
+          .order('initiative_roll', { ascending: false })
+          .order('seq', { ascending: true })
+          .order('created_at', { ascending: true }),
+      ])
+      setCombatState((state ?? null) as CombatState | null)
+      setCombatEntries((entries ?? []) as CombatEntry[])
+    }
+
     async function loadRoguelite() {
       if (!supabase) return
 
@@ -584,6 +629,7 @@ function App() {
     void loadRoguelite()
     void loadAiDmState()
     void loadNpcs()
+    void loadCombat()
 
     channel = supabase
       .channel(`room-${roomId}`)
@@ -647,6 +693,16 @@ function App() {
         { event: '*', schema: 'public', table: 'room_npcs', filter: `room_id=eq.${roomId}` },
         () => void loadNpcs(),
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'room_combat_state', filter: `room_id=eq.${roomId}` },
+        () => void loadCombat(),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'room_combat_initiative', filter: `room_id=eq.${roomId}` },
+        () => void loadCombat(),
+      )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           setConnectionStatus('connected')
@@ -659,6 +715,7 @@ function App() {
           void loadRoguelite()
           void loadAiDmState()
           void loadNpcs()
+          void loadCombat()
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           setConnectionStatus('reconnecting')
           setRealtimeMessage(
@@ -726,6 +783,99 @@ function App() {
       setAuthMessage(error.message)
       setDiceAnimating(false)
     }
+  }
+
+  async function reloadCombat() {
+    if (!supabase || !roomResult) return
+    const roomId = roomResult.room_id
+    const [{ data: state }, { data: entries }] = await Promise.all([
+      supabase
+        .from('room_combat_state')
+        .select('room_id,round,active_entry_id')
+        .eq('room_id', roomId)
+        .maybeSingle(),
+      supabase
+        .from('room_combat_initiative')
+        .select('id,room_id,token_kind,token_id,display_name,initiative_roll,conditions,dead,hidden,seq')
+        .eq('room_id', roomId)
+        .order('initiative_roll', { ascending: false })
+        .order('seq', { ascending: true })
+        .order('created_at', { ascending: true }),
+    ])
+    setCombatState((state ?? null) as CombatState | null)
+    setCombatEntries((entries ?? []) as CombatEntry[])
+  }
+
+  async function startCombat() {
+    if (!supabase || !roomResult || !isHost) return
+    setBusy(true)
+    const { error } = await supabase.rpc('ensure_combat_state', { p_room_id: roomResult.room_id })
+    if (error) setAuthMessage(error.message)
+    // add entries for characters
+    for (const character of characters) {
+      await supabase.rpc('add_initiative_entry', {
+        p_room_id: roomResult.room_id,
+        p_token_kind: 'player',
+        p_token_id: character.id,
+        p_display_name: character.name,
+        p_initiative_roll: character.sheet?.initiative ?? 0,
+        p_hidden: false,
+      })
+    }
+    await reloadCombat()
+    setBusy(false)
+  }
+
+  async function addCombatEntry(kind: 'player' | 'npc' | 'dm', name: string, roll: number, hidden: boolean) {
+    if (!supabase || !roomResult || !isHost) return
+    setBusy(true)
+    const { error } = await supabase.rpc('add_initiative_entry', {
+      p_room_id: roomResult.room_id,
+      p_token_kind: kind,
+      p_token_id: null,
+      p_display_name: name,
+      p_initiative_roll: roll,
+      p_hidden: hidden,
+    })
+    if (error) setAuthMessage(error.message)
+    await reloadCombat()
+    setBusy(false)
+  }
+
+  async function updateCombatEntry(entryId: string, roll: number, conditions: string, dead: boolean) {
+    if (!supabase || !roomResult || !isHost) return
+    setBusy(true)
+    const { error } = await supabase.rpc('update_initiative_entry', {
+      p_room_id: roomResult.room_id,
+      p_entry_id: entryId,
+      p_initiative_roll: roll,
+      p_conditions: conditions.split(',').map((c) => c.trim()).filter(Boolean),
+      p_dead: dead,
+    })
+    if (error) setAuthMessage(error.message)
+    await reloadCombat()
+    setBusy(false)
+  }
+
+  async function removeCombatEntry(entryId: string) {
+    if (!supabase || !roomResult || !isHost) return
+    setBusy(true)
+    const { error } = await supabase.rpc('remove_initiative_entry', {
+      p_room_id: roomResult.room_id,
+      p_entry_id: entryId,
+    })
+    if (error) setAuthMessage(error.message)
+    await reloadCombat()
+    setBusy(false)
+  }
+
+  async function nextTurn() {
+    if (!supabase || !roomResult || !isHost) return
+    setBusy(true)
+    const { error } = await supabase.rpc('next_turn', { p_room_id: roomResult.room_id })
+    if (error) setAuthMessage(error.message)
+    await reloadCombat()
+    setBusy(false)
   }
 
   function openSheet(member: RoomMember) {
@@ -1338,6 +1488,86 @@ function App() {
                     <span>{purchasedHubUpgrades.includes(upgrade.id) ? 'Sudah dibeli' : `${upgrade.cost} shard`}</span>
                   </button>
                 ))}
+              </section>
+            ) : null}
+
+            {roomResult ? (
+              <section className="room-panel combat-panel" aria-labelledby="combat-title">
+                <div className="roguelite-heading">
+                  <div>
+                    <span className="eyebrow">Combat</span>
+                    <h3 id="combat-title">{combatState ? `Ronde ${combatState.round}` : 'Belum ada combat'}</h3>
+                  </div>
+                  {isHost ? (
+                    <div className="checkpoint-actions">
+                      {!combatState ? (
+                        <button type="button" disabled={busy} onClick={() => void startCombat()}>Mulai combat</button>
+                      ) : (
+                        <button type="button" disabled={busy} onClick={() => void nextTurn()}>Next turn</button>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+
+                {isHost && combatState ? (
+                  <form
+                    className="combat-add"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      const form = event.currentTarget
+                      const name = (form.elements.namedItem('name') as HTMLInputElement).value
+                      const roll = Number((form.elements.namedItem('roll') as HTMLInputElement).value || 0)
+                      const hidden = (form.elements.namedItem('hidden') as HTMLInputElement).checked
+                      void addCombatEntry('npc', name, roll, hidden)
+                      form.reset()
+                    }}
+                  >
+                    <input name="name" placeholder="Nama token" required />
+                    <input name="roll" type="number" placeholder="Initiative" />
+                    <label><input name="hidden" type="checkbox" /> Tersembunyi</label>
+                    <button type="submit" disabled={busy}>Tambah token</button>
+                  </form>
+                ) : null}
+
+                <ol className="combat-list">
+                  {combatEntries
+                    .slice()
+                    .sort((a, b) => b.initiative_roll - a.initiative_roll)
+                    .map((entry) => {
+                      const isActive = combatState?.active_entry_id === entry.id
+                      const visibleName = entry.hidden && !isHost ? 'Giliran DM' : entry.display_name || (entry.token_kind === 'dm' ? 'DM' : 'Token')
+                      return (
+                        <li key={entry.id} className={isActive ? 'active' : ''}>
+                          <strong>{visibleName}</strong>
+                          <span>Init {entry.initiative_roll}</span>
+                          {entry.hidden && !isHost ? null : entry.conditions.length ? <span>{entry.conditions.join(', ')}</span> : null}
+                          {!entry.hidden || isHost ? (entry.dead ? <span>Mati</span> : null) : null}
+                          {isHost ? (
+                            <div className="combat-edit">
+                              <input
+                                type="number"
+                                defaultValue={entry.initiative_roll}
+                                onBlur={(event) => void updateCombatEntry(entry.id, Number(event.target.value || 0), entry.conditions.join(', '), entry.dead)}
+                              />
+                              <input
+                                defaultValue={entry.conditions.join(', ')}
+                                onBlur={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, event.target.value, entry.dead)}
+                              />
+                              <label>
+                                <input
+                                  type="checkbox"
+                                  defaultChecked={entry.dead}
+                                  onChange={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, entry.conditions.join(', '), event.target.checked)}
+                                />
+                                Mati
+                              </label>
+                              <button type="button" disabled={busy} onClick={() => void removeCombatEntry(entry.id)}>Hapus</button>
+                            </div>
+                          ) : null}
+                        </li>
+                      )
+                    })}
+                </ol>
               </section>
             ) : null}
 
