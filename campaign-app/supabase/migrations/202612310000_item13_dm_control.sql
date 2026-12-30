@@ -202,17 +202,7 @@ begin
   order by r.started_at desc
   limit 1;
 
-  -- Delete existing floor enemies in this room/run.
-  if v_run.id is not null then
-    delete from public.room_npcs
-    where run_id = v_run.id
-      and floor_enemy = true;
-  else
-    -- If no active run, delete floor enemies by room_id.
-    delete from public.room_npcs
-    where room_id = p_room_id
-      and floor_enemy = true;
-  end if;
+  -- dm_spawn_enemy tidak menghapus musuh apa pun; musuh baru ditambahkan ke peta.
 
   -- Calculate position: spread out, avoid overlap.
   v_i := v_i + 1;
@@ -251,13 +241,59 @@ begin
 end;
 $$;
 
--- 4. Grant execute to authenticated (host checks inside RPC enforce ownership).
+-- 4. Host-only RPC: hapus satu musuh yang dipilih.
+drop function if exists public.dm_delete_enemy(uuid);
+create or replace function public.dm_delete_enemy(
+  p_npc_id uuid
+) returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_npc public.room_npcs%rowtype;
+  v_room public.rooms%rowtype;
+begin
+  if v_user is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select *
+  into v_npc
+  from public.room_npcs
+  where id = p_npc_id;
+
+  if not found then
+    raise exception 'NPC not found';
+  end if;
+
+  select *
+  into v_room
+  from public.rooms r
+  where r.id = v_npc.room_id;
+
+  -- Host-only check.
+  if v_room.owner_id <> v_user then
+    raise exception 'Only the room host can delete enemies';
+  end if;
+
+  -- Delete NPC (room_npc_secrets cascade).
+  delete from public.room_npcs
+  where id = p_npc_id;
+end;
+$$;
+
+-- 5. Grant execute to authenticated (host checks inside RPC enforce ownership).
 revoke execute on function public.dm_move_token(uuid, text, uuid, integer, integer) from public;
 revoke execute on function public.dm_move_token(uuid, text, uuid, integer, integer) from anon;
 revoke execute on function public.dm_update_npc_hp(uuid, integer) from public;
 revoke execute on function public.dm_update_npc_hp(uuid, integer) from anon;
 revoke execute on function public.dm_spawn_enemy(uuid, text, integer, integer, text, text) from public;
 revoke execute on function public.dm_spawn_enemy(uuid, text, integer, integer, text, text) from anon;
+revoke execute on function public.dm_delete_enemy(uuid) from public;
+revoke execute on function public.dm_delete_enemy(uuid) from anon;
 grant execute on function public.dm_move_token(uuid, text, uuid, integer, integer) to authenticated;
 grant execute on function public.dm_update_npc_hp(uuid, integer) to authenticated;
 grant execute on function public.dm_spawn_enemy(uuid, text, integer, integer, text, text) to authenticated;
+grant execute on function public.dm_delete_enemy(uuid) to authenticated;

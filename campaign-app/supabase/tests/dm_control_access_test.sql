@@ -2,7 +2,7 @@
 -- DM control RPC: host-only access for moving tokens, updating NPC HP, and spawning enemies.
 BEGIN;
 create extension if not exists pgtap with schema extensions;
-select plan(15);
+select plan(21);
 
 -- host:   11111111-1111-1111-1111-111111111111
 -- player: 22222222-2222-2222-2222-222222222222
@@ -33,6 +33,19 @@ values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '55555555-5555-5555-5555-5555555
 
 insert into public.room_npc_secrets (npc_id, ac, hp, max_hp, notes, dead, conditions)
 values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 14, 20, 20, 'secret notes', false, '{}'::text[]);
+
+-- Insert two extra NPCs for enemy-delete tests
+insert into public.room_npcs (id, room_id, name, npc_type, discovered, revealed, x, y, disposition, floor_enemy)
+values ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '55555555-5555-5555-5555-555555555555', 'Delete Test NPC 1', 'enemy', true, false, 1, 1, 'hostile', false);
+
+insert into public.room_npc_secrets (npc_id, ac, hp, max_hp, notes, dead, conditions)
+values ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 13, 15, 15, 'delete test notes', false, '{}'::text[]);
+
+insert into public.room_npcs (id, room_id, name, npc_type, discovered, revealed, x, y, disposition, floor_enemy)
+values ('cccccccc-cccc-cccc-cccc-cccccccccccc', '55555555-5555-5555-5555-555555555555', 'Delete Test NPC 2', 'enemy', true, false, 2, 2, 'hostile', false);
+
+insert into public.room_npc_secrets (npc_id, ac, hp, max_hp, notes, dead, conditions)
+values ('cccccccc-cccc-cccc-cccc-cccccccccccc', 11, 8, 8, 'delete test notes 2', false, '{}'::text[]);
 
 -- Insert a floor enemy for spawn/delete tests
 insert into public.campaign_runs (id, campaign_id, room_id, status, floor_number, floor_seed)
@@ -136,10 +149,10 @@ select lives_ok(
 );
 reset role;
 
--- Verify floor enemy deleted
+-- Verify floor enemies are NOT deleted after spawn
 select ok(
-  (select count(*) from public.room_npcs where room_id = '55555555-5555-5555-5555-555555555555' and floor_enemy = true) = 0,
-  'floor enemies deleted after spawn'
+  (select count(*) from public.room_npcs where room_id = '55555555-5555-5555-5555-555555555555' and floor_enemy = true) = 1,
+  'floor enemies remain after spawn'
 );
 
 -- Verify new enemy has secret data
@@ -163,6 +176,54 @@ set local request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
 select throws_ok(
   $$select public.dm_spawn_enemy('55555555-5555-5555-5555-555555555555', 'Evil', 10, 10, 'hostile', 'test')$$,
   'Only the room host can spawn enemies'
+);
+reset role;
+
+-- Host can delete enemy (using Delete Test NPC 1)
+set local role authenticated;
+set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select lives_ok(
+  $$select public.dm_delete_enemy('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')$$,
+  'host can delete enemy'
+);
+reset role;
+
+-- Verify enemy row removed
+select ok(
+  (select count(*) from public.room_npcs where id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb') = 0,
+  'enemy row removed after delete'
+);
+
+-- Verify secret row removed
+select ok(
+  (select count(*) from public.room_npc_secrets where npc_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb') = 0,
+  'enemy secret data removed after delete'
+);
+
+-- Player cannot delete enemy (using Delete Test NPC 2)
+set local role authenticated;
+set local request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select throws_ok(
+  $$select public.dm_delete_enemy('cccccccc-cccc-cccc-cccc-cccccccccccc')$$,
+  'Only the room host can delete enemies'
+);
+reset role;
+
+-- Outsider cannot delete enemy
+set local role authenticated;
+set local request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
+select throws_ok(
+  $$select public.dm_delete_enemy('cccccccc-cccc-cccc-cccc-cccccccccccc')$$,
+  'Only the room host can delete enemies'
+);
+reset role;
+
+-- Host can delete enemy 2
+set local role authenticated;
+set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select lives_ok(
+  $$select public.dm_delete_enemy('cccccccc-cccc-cccc-cccc-cccccccccccc')$$,
+  'host can delete enemy 2'
 );
 reset role;
 
