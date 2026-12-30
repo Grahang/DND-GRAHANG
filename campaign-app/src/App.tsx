@@ -1322,20 +1322,21 @@ function App() {
               })}
               {npcs.map((npc) => {
                 const visible = npc.revealed || npc.discovered
+                if (!isHost && !visible) return null
                 return (
                   <button
                     className={`token npc${visible ? '' : ' hidden'}`}
                     type="button"
                     key={npc.id}
-                    aria-label={visible ? npc.name : `${npc.name} (tersembunyi)`}
-                    title={visible ? `${npc.name} · AC ${npc.ac} · HP ${npc.hp}/${npc.max_hp}` : `${npc.name} · tersembunyi`}
+                    aria-label={visible || isHost ? npc.name : 'Token tersembunyi'}
+                    title={visible || isHost ? (visible ? `${npc.name} · AC ${npc.ac} · HP ${npc.hp}/${npc.max_hp}` : `${npc.name} · tersembunyi`) : 'Tersembunyi'}
                     style={{
                       left: `${((npc.x + 0.5) / 12) * 100}%`,
                       top: `${((npc.y + 0.5) / 8) * 100}%`,
                     }}
                     onClick={(event) => event.stopPropagation()}
                   >
-                    {npc.name.trim().slice(0, 1).toUpperCase() || 'N'}
+                    {visible || isHost ? (npc.name.trim().slice(0, 1).toUpperCase() || 'N') : '?'}
                   </button>
                 )
               })}
@@ -1605,7 +1606,7 @@ function App() {
                       return (
                         <li key={entry.id} className={isActive ? 'active' : ''}>
                           <strong>{visibleName}</strong>
-                          <span>Init {entry.initiative_roll}</span>
+                          {(!entry.hidden || isHost) ? <span>Init {entry.initiative_roll}</span> : null}
                           {entry.hidden && !isHost ? null : entry.conditions.length ? <span>{entry.conditions.join(', ')}</span> : null}
                           {!entry.hidden || isHost ? (entry.dead ? <span>Mati</span> : null) : null}
                           {isHost ? (
@@ -1798,15 +1799,17 @@ function App() {
                   <div className="npc-list">
                     {npcs.map((npc) => {
                       const visible = npc.revealed || npc.discovered
+                      if (!isHost && !visible) return null
                       return (
                         <div className="npc-row" key={npc.id}>
-                          <strong>{npc.name}</strong>
+                          <strong>{visible || isHost ? npc.name : 'Token tersembunyi'}</strong>
                           <span>
-                            {npc.npc_type} · AC {npc.ac} · HP {npc.hp}/{npc.max_hp} · {npc.disposition}
+                            {visible || isHost ? `${npc.npc_type} · ${npc.disposition}` : 'Tersembunyi'}
+                            {isHost ? ` · AC ${npc.ac} · HP ${npc.hp}/${npc.max_hp}` : ''}
                           </span>
                           <span>
                             {visible ? 'Terlihat party' : 'Tersembunyi'}
-                            {npc.notes ? ` · ${npc.notes}` : ''}
+                            {isHost && npc.notes ? ` · ${npc.notes}` : ''}
                           </span>
                           {roomRecord?.owner_id === userId ? (
                             <button
