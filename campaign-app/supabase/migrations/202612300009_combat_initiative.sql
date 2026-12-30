@@ -46,7 +46,10 @@ drop policy if exists "room_combat_initiative_select" on public.room_combat_init
 create policy "room_combat_initiative_select"
 on public.room_combat_initiative for select
 to authenticated
-using (grahang_internal.is_room_member(room_id) or grahang_internal.is_room_owner(room_id));
+using (
+  grahang_internal.is_room_owner(room_id)
+  or (grahang_internal.is_room_member(room_id) and hidden = false)
+);
 
 drop policy if exists "room_combat_initiative_write" on public.room_combat_initiative;
 create policy "room_combat_initiative_write"
@@ -113,7 +116,8 @@ create or replace function public.update_initiative_entry(
   p_entry_id uuid,
   p_initiative_roll integer default null,
   p_conditions text[] default null,
-  p_dead boolean default null
+  p_dead boolean default null,
+  p_hidden boolean default null
 )
 returns void
 language plpgsql
@@ -132,6 +136,7 @@ begin
   set initiative_roll = coalesce(p_initiative_roll, initiative_roll),
       conditions = coalesce(p_conditions, conditions),
       dead = coalesce(p_dead, dead),
+      hidden = coalesce(p_hidden, hidden),
       updated_at = now()
   where id = p_entry_id and room_id = p_room_id;
 end;
@@ -146,11 +151,31 @@ as $$
 declare
   v_user uuid := auth.uid();
   v_room public.rooms%rowtype;
+  v_state public.room_combat_state%rowtype;
+  v_ids uuid[];
+  v_idx integer;
+  v_next uuid;
 begin
   if v_user is null then raise exception 'Authentication required'; end if;
   select * into v_room from public.rooms r where r.id = p_room_id;
   if not found then raise exception 'Room not found'; end if;
   if v_room.owner_id <> v_user then raise exception 'Only host can manage combat'; end if;
+
+  select * into v_state from public.room_combat_state s where s.room_id = p_room_id;
+  if v_state.active_entry_id = p_entry_id then
+    select array_agg(id order by initiative_roll desc, seq, created_at)
+    into v_ids
+    from public.room_combat_initiative
+    where room_id = p_room_id and id <> p_entry_id;
+    if v_ids is null or array_length(v_ids,1) is null then
+      v_next := null;
+    else
+      -- find index of removed in original order to pick next; fallback to first
+      v_next := v_ids[1];
+    end if;
+    update public.room_combat_state set active_entry_id = v_next, updated_at = now() where room_id = p_room_id;
+  end if;
+
   delete from public.room_combat_initiative where id = p_entry_id and room_id = p_room_id;
 end;
 $$;

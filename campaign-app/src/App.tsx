@@ -842,7 +842,7 @@ function App() {
     setBusy(false)
   }
 
-  async function updateCombatEntry(entryId: string, roll: number, conditions: string, dead: boolean) {
+  async function updateCombatEntry(entryId: string, roll: number, conditions: string, dead: boolean, hidden: boolean | null = null) {
     if (!supabase || !roomResult || !isHost) return
     setBusy(true)
     const { error } = await supabase.rpc('update_initiative_entry', {
@@ -851,6 +851,7 @@ function App() {
       p_initiative_roll: roll,
       p_conditions: conditions.split(',').map((c) => c.trim()).filter(Boolean),
       p_dead: dead,
+      p_hidden: hidden,
     })
     if (error) setAuthMessage(error.message)
     await reloadCombat()
@@ -1498,6 +1499,17 @@ function App() {
                     <span className="eyebrow">Combat</span>
                     <h3 id="combat-title">{combatState ? `Ronde ${combatState.round}` : 'Belum ada combat'}</h3>
                   </div>
+                  {combatState ? (
+                    <span>
+                      Giliran:{' '}
+                      {(() => {
+                        const active = combatEntries.find((entry) => entry.id === combatState.active_entry_id)
+                        if (!active) return 'Giliran DM'
+                        if (active.hidden && !isHost) return 'Giliran DM'
+                        return active.display_name || 'Token'
+                      })()}
+                    </span>
+                  ) : null}
                   {isHost ? (
                     <div className="checkpoint-actions">
                       {!combatState ? (
@@ -1547,19 +1559,27 @@ function App() {
                               <input
                                 type="number"
                                 defaultValue={entry.initiative_roll}
-                                onBlur={(event) => void updateCombatEntry(entry.id, Number(event.target.value || 0), entry.conditions.join(', '), entry.dead)}
+                                onBlur={(event) => void updateCombatEntry(entry.id, Number(event.target.value || 0), entry.conditions.join(', '), entry.dead, entry.hidden)}
                               />
                               <input
                                 defaultValue={entry.conditions.join(', ')}
-                                onBlur={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, event.target.value, entry.dead)}
+                                onBlur={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, event.target.value, entry.dead, entry.hidden)}
                               />
                               <label>
                                 <input
                                   type="checkbox"
                                   defaultChecked={entry.dead}
-                                  onChange={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, entry.conditions.join(', '), event.target.checked)}
+                                  onChange={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, entry.conditions.join(', '), event.target.checked, entry.hidden)}
                                 />
                                 Mati
+                              </label>
+                              <label>
+                                <input
+                                  type="checkbox"
+                                  defaultChecked={entry.hidden}
+                                  onChange={(event) => void updateCombatEntry(entry.id, entry.initiative_roll, entry.conditions.join(', '), entry.dead, event.target.checked)}
+                                />
+                                Tersembunyi
                               </label>
                               <button type="button" disabled={busy} onClick={() => void removeCombatEntry(entry.id)}>Hapus</button>
                             </div>
