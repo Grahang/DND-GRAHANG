@@ -5,6 +5,7 @@ on:
     branches:
       - perbaikan-vtt
       - tahap-2-combat
+      - perbaikan-tahap-2
 
 jobs:
   db-test:
