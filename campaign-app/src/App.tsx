@@ -605,7 +605,7 @@ function App() {
 
       if (run) {
         const { data: floorState } = await supabase
-          .from('run_floor_state')
+          .from('run_floor_state_safe')
           .select('floor_template_id,gimmick_id,enemy_ids,reward_ids,shop_offer_ids,encounter_status,state')
           .eq('run_id', run.id)
           .maybeSingle()
@@ -1328,7 +1328,6 @@ function App() {
               })}
               {npcs.map((npc) => {
                 const visible = npc.revealed || npc.discovered
-                if (!isHost && !visible) return null
                 return (
                   <button
                     className={`token npc${visible ? '' : ' hidden'}`}
