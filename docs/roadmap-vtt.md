@@ -105,3 +105,16 @@ Hasil verifikasi kode per 2026-12-30 untuk Tahap 1: semua 10 temuan
 terkonfirmasi benar. Rencana yang disetujui user: item 2, 8, 9 menjadi satu
 desain; fallback OpenRouter wajib mengikuti aturan yang sama dengan Gemini.
 Detail ada di `.github/copilot-instructions.md` dan laporan chat.
+
+## Pekerjaan Tertunda (Tahap 2)
+
+- `enemy_ids` dan nama musuh di `run_events` masih terbaca oleh pemain. Belum
+  disembunyikan di level database.
+- Token NPC di peta: penyebab sembunyinya belum terbukti (SEC-01 menambah
+  `if (!isHost && !visible) return null`, tetapi penyebab aslinya belum
+  dikonfirmasi). Dikembalikan ke perilaku SEC-01 (token disembunyikan
+  sepenuhnya untuk non-host).
+- Migrasi `202701010000_item13_dm_control_v2.sql` menambahkan
+  `dm_delete_enemy` (host saja) dan membuat ulang `dm_spawn_enemy` (tanpa
+  menghapus musuh lain). Tes pgTAP: spawn tidak menghapus musuh, hapus hanya
+  bisa host.
